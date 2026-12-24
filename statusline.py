@@ -3,10 +3,10 @@
 
 Reads the session JSON on stdin (see code.claude.com/docs/en/statusline) and prints:
 
-  Opus 4.8 hi 💡 · Ctx 8% · ⧗ 24% 16:30 · ⑦ 37% · 🖿 /project_name
+  Opus 4.8 hi · Ctx 8% · ⧗ 24% 16:30 · ⑦ 37% · 🖿 /project_name
 
   - model display name + version (from display_name, or parsed from model.id)
-  - effort level (abbreviated) and thinking on/off (💡 / ✖), next to the model
+  - effort level (abbreviated), next to the model
   - Ctx %  = context window used
   - ⧗ %    = 5-hour rate-limit window used, with 24h-clock reset time. A clock
              time, not a countdown: the line is only redrawn on activity, so a
@@ -111,9 +111,6 @@ def main():
     effort = (data.get("effort") or {}).get("level")
     if effort:
         head += " " + EFFORT_ABBR.get(effort, effort)
-
-    thinking_on = (data.get("thinking") or {}).get("enabled", False)
-    head += " 💡" if thinking_on else " ✖"
 
     parts = [head]
 
