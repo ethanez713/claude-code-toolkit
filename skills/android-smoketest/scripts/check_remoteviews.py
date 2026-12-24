@@ -8,7 +8,8 @@ gradle and lint, and both fail the ENTIRE widget at runtime with a W-level log i
 process no app-side check reads.
 
 Two checks, no device:
-  1. every class in a layout an <appwidget-provider> names must be @RemoteView-annotated
+  1. every class in a layout an <appwidget-provider> names, or one it includes, must be
+     @RemoteView-annotated
   2. every reflective RemoteViews setter must name a @RemotableViewMethod
 
 Usage: check_remoteviews.py <android-module-dir>   # e.g. android/app
@@ -18,6 +19,7 @@ import re
 import sys
 from pathlib import Path
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
@@ -51,8 +53,11 @@ SETTER_CALL = re.compile(
 )
 
 
-def widget_layouts(module: Path) -> set[str]:
-    """Layouts an <appwidget-provider> names, plus every layout they <include>."""
+def layout_name(ref: str | None) -> str | None:
+    return ref.rsplit("/", 1)[-1] if ref else None
+
+
+def provider_layouts(module: Path) -> set[str]:
     names: set[str] = set()
     for xml in (module / "src/main/res/xml").glob("*.xml"):
         try:
@@ -62,61 +67,82 @@ def widget_layouts(module: Path) -> set[str]:
         if root.tag != "appwidget-provider":
             continue
         for attr in ("initialLayout", "previewLayout"):
-            ref = root.get(ANDROID + attr)
-            if ref:
-                names.add(ref.rsplit("/", 1)[-1])
+            name = layout_name(root.get(ANDROID + attr))
+            if name:
+                names.add(name)
     return names
 
 
 def min_sdk(module: Path) -> int:
-    for build in list(module.glob("build.gradle*")):
-        m = re.search(r"minSdk\s*=?\s*(\d+)", build.read_text())
+    for build in module.glob("build.gradle*"):
+        m = re.search(r"minSdk(?:Version)?\s*[=(]?\s*(\d+)", build.read_text(encoding="utf-8"))
         if m:
             return int(m.group(1))
     return 0
 
 
+def elements(layout: Path) -> list[tuple[int, str, dict[str, str]]]:
+    """(line, tag, attributes) of each element; ElementTree does not keep line numbers."""
+    found: list[tuple[int, str, dict[str, str]]] = []
+    parser = expat.ParserCreate()
+    parser.StartElementHandler = lambda tag, attrs: found.append((parser.CurrentLineNumber, tag, attrs))
+    parser.Parse(layout.read_bytes(), True)
+    return found
+
+
+def tag_fault(tag: str, sdk: int) -> str | None:
+    cls = tag.removeprefix("android.widget.")
+    if tag in DIRECTIVES or cls in REMOTE_VIEWS:
+        return None
+    if cls in REMOTE_VIEWS_31:
+        if 0 < sdk < 31:
+            return f"is only RemoteViews-allowed from API 31, but minSdk is {sdk}"
+        return None
+    return ('is not a @RemoteView class — inflation fails with "Class not allowed to be '
+            'inflated", taking the whole widget with it')
+
+
 def check_layouts(module: Path, faults: list[str], warns: list[str]) -> None:
     sdk = min_sdk(module)
-    for name in sorted(widget_layouts(module)):
-        path = module / "src/main/res/layout" / f"{name}.xml"
-        if not path.exists():
-            warns.append(f"{name}.xml: named by an appwidget-provider but not found")
+    queue = sorted(provider_layouts(module))
+    seen = set(queue)
+    while queue:
+        name = queue.pop(0)
+        paths = sorted((module / "src/main/res").glob(f"layout*/{name}.xml"))
+        if not paths:
+            warns.append(f"{name}.xml: used by a widget but not found")
+        for path in paths:
+            try:
+                found = elements(path)
+            except expat.ExpatError as err:
+                faults.append(f"{path}: not well-formed XML: {err}")
+                continue
+            for num, tag, attrs in found:
+                fault = tag_fault(tag, sdk)
+                if fault:
+                    faults.append(f"{path}:{num}: <{tag}> {fault}")
+                included = layout_name(attrs.get("layout")) if tag == "include" else None
+                if included and included not in seen:
+                    seen.add(included)
+                    queue.append(included)
+
+
+def check_setters(module: Path, warns: list[str]) -> None:
+    for src in sorted((module / "src/main").rglob("*")):
+        if src.suffix not in {".kt", ".java"}:
             continue
-        for num, line in enumerate(path.read_text().splitlines(), 1):
-            m = re.match(r"\s*<([A-Za-z][\w.]*)", line)
-            if not m:
-                continue
-            tag = m.group(1)
-            cls = tag.rsplit(".", 1)[-1]
-            if tag in DIRECTIVES or cls in REMOTE_VIEWS:
-                continue
-            if cls in REMOTE_VIEWS_31:
-                if sdk and sdk < 31:
-                    faults.append(
-                        f"{path}:{num}: <{tag}> is only RemoteViews-allowed from API 31, "
-                        f"but minSdk is {sdk}"
-                    )
-                continue
-            faults.append(
-                f"{path}:{num}: <{tag}> is not a @RemoteView class — inflation fails with "
-                f'"Class not allowed to be inflated", taking the whole widget with it'
-            )
-
-
-def check_setters(module: Path, faults: list[str], warns: list[str]) -> None:
-    for src in (module / "src/main/java").rglob("*.kt"):
-        text = src.read_text()
+        text = src.read_text(encoding="utf-8")
         if "RemoteViews" not in text:
             continue
-        for num, line in enumerate(text.splitlines(), 1):
-            for method in SETTER_CALL.findall(line):
-                if method not in REMOTABLE:
-                    warns.append(
-                        f"{src}:{num}: \"{method}\" is not a known @RemotableViewMethod. "
-                        f"If it is not annotated, RemoteViews throws ActionException and the "
-                        f"ENTIRE update is dropped. Verify against AOSP or set it in the layout."
-                    )
+        for call in SETTER_CALL.finditer(text):
+            method = call.group(1)
+            if method not in REMOTABLE:
+                num = text.count("\n", 0, call.start()) + 1
+                warns.append(
+                    f"{src}:{num}: \"{method}\" is not a known @RemotableViewMethod. "
+                    f"If it is not annotated, RemoteViews throws ActionException and the "
+                    f"ENTIRE update is dropped. Verify against AOSP or set it in the layout."
+                )
 
 
 def main() -> int:
@@ -127,7 +153,7 @@ def main() -> int:
     faults: list[str] = []
     warns: list[str] = []
     check_layouts(module, faults, warns)
-    check_setters(module, faults, warns)
+    check_setters(module, warns)
     for w in warns:
         print(f"warn: {w}")
     for f in faults:

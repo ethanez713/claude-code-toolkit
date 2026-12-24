@@ -32,6 +32,9 @@ jobs:
       - name: orchestrator
         working-directory: orchestrator
         run: python -m unittest discover -s tests
+      - name: check-remoteviews
+        working-directory: skills/android-smoketest/scripts
+        run: python -m unittest discover
       - name: check-identifiers
         working-directory: scripts
         run: python -m unittest test_check_identifiers -v
