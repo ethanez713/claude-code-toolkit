@@ -23,6 +23,43 @@ are wired in `settings.json`.
 | [`scripts/check_identifiers.py`](scripts/check_identifiers.py) | Pre-commit guard that refuses a commit whose staged additions contain a machine-local identifier (username, email, or local project name), so personal details cannot be published by accident. The denylist stays outside the repo (`TOOLKIT_DENYLIST`, else `~/.claude/toolkit-local/denylist`); enable it locally with `git config core.hooksPath .githooks`. |
 | Prompt-only skills | [`review`](skills/review/SKILL.md), [`write-tests`](skills/write-tests/SKILL.md), [`refine-spec`](skills/refine-spec/SKILL.md), [`orchestrator-bootstrap`](skills/orchestrator-bootstrap/SKILL.md), [`organize`](skills/organize/SKILL.md), [`test-drive`](skills/test-drive/SKILL.md), [`autopilot`](skills/autopilot/SKILL.md), [`create-skill`](skills/create-skill/SKILL.md). |
 
+## Setup
+
+Linux, Python 3.12, no packages to install. Link the pieces you want into `~/.claude`, so a
+`git pull` updates them:
+
+```sh
+git clone https://github.com/ethanez713/claude-code-toolkit ~/claude-code-toolkit
+mkdir -p ~/.claude/hooks ~/.claude/skills ~/.local/bin
+ln -s ~/claude-code-toolkit/hooks/plan_risk_gate.py ~/.claude/hooks/
+ln -s ~/claude-code-toolkit/statusline.py ~/.claude/
+ln -s ~/claude-code-toolkit/skills/review ~/.claude/skills/
+```
+
+Skills are picked up from there. Hooks and the status line also need an entry in
+`~/.claude/settings.json`; the table above gives each hook's matcher:
+
+```json
+{
+  "statusLine": {"type": "command", "command": "python3 ~/.claude/statusline.py"},
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "ExitPlanMode", "hooks": [
+        {"type": "command", "command": "python3 ~/.claude/hooks/plan_risk_gate.py", "timeout": 5}
+      ]}
+    ]
+  }
+}
+```
+
+- **Grok handoff** needs the `grok` CLI, signed in. Link the skill, then run
+  `python3 ~/.claude/skills/grok-handoff/server/doctor.py --install` and register the server:
+  `claude mcp add --scope user grok -- python3 ~/.claude/skills/grok-handoff/server/grok_mcp.py`.
+  List paths Grok must never read in `~/.claude/toolkit-local/grok-private-paths`, one per line.
+- **Orchestrator** needs tmux to deliver a prompt; the board alone does not. Link
+  `orchestrator/bin/orch` into `~/.local/bin`, link its skill, and copy
+  `orchestrator/orch.example.toml` to `orchestrator/orch.toml` to set your project root.
+
 ## Screenshots
 
 Real runs on dummy inputs.
