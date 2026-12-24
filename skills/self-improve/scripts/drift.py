@@ -61,7 +61,10 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
 
 
 def load_registry() -> dict:
-    return json.loads(REGISTRY.read_text())
+    try:
+        return json.loads(REGISTRY.read_text())
+    except FileNotFoundError:
+        sys.exit(f"no registry at {REGISTRY}")
 
 
 def save_registry(reg: dict) -> None:

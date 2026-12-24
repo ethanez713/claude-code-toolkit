@@ -50,7 +50,7 @@ Standard library only, Python 3.12:
 ```sh
 (cd skills/grok-handoff && python3 -m unittest discover -s tests -t .)   # against a fake Grok
 (cd hooks && python3 -m unittest discover)
-(cd skills/self-improve/scripts && python3 -m unittest test_audit)
+(cd skills/self-improve/scripts && python3 -m unittest discover)
 (cd orchestrator && python3 -m unittest discover -s tests)              # synthetic worklogs, no tmux
 (cd skills/android-smoketest/scripts && python3 -m unittest discover)     # synthetic Android modules
 (cd scripts && python3 -m unittest discover)                             # identifier guard, status line
