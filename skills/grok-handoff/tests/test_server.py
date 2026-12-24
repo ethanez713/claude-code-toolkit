@@ -57,6 +57,14 @@ def load_statusline():
     return mod
 
 
+def wait_for(condition, seconds=15):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not reached")
+        time.sleep(0.05)
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self._old = os.environ.copy()
@@ -427,6 +435,48 @@ class ServerTest(unittest.TestCase):
         ends = [rec for rec in self.events() if rec["event"] == "job_end"]
         self.assertTrue(ends)
         self.assertIsNone(ends[-1]["exit_code"])
+
+    def start_stranger(self, *argv):
+        proc = subprocess.Popen(argv or ["sleep", "60"], start_new_session=True)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def plant_running_job(self, jid, pid, pid_start):
+        job = self.state / "jobs" / jid
+        job.mkdir(parents=True)
+        (job / "meta.json").write_text(json.dumps({
+            "id": jid, "status": "running", "mode": "consult", "kind": "research", "round": 1,
+            "pid": pid, "pgid": pid, "pid_start": pid_start, "started_at": time.time(),
+        }), encoding="utf-8")
+
+    def test_given_a_job_pid_reused_by_a_stranger_when_cancelled_then_the_stranger_lives(self):
+        stranger = self.start_stranger("bash", "-c", "sleep 60; : grok-handoff")
+        self.plant_running_job("gold01", stranger.pid, pid_start=1)
+        with unittest.mock.patch.object(jobs, "KILL_GRACE_S", 0.5):
+            text, _err = jobs.result({"job": "gold01", "cancel": True})
+        self.assertIn("cancelled", text)
+        self.assertIsNone(stranger.poll())
+
+    def test_given_dead_jobs_left_running_when_a_job_starts_then_they_do_not_fill_the_cap(self):
+        self.write_billing(self.home, 90)
+        self.plant_running_job("gold01", 2 ** 22 + 1, pid_start=1)
+        text, err = self.call_run()
+        self.assertFalse(err, text)
+
+    def test_given_a_child_that_ignores_sigterm_when_the_job_is_cancelled_then_it_is_killed(self):
+        os.environ["FAKE_GROK_MODE"] = "stubborn_child"
+        child_file = self.root / "child-pid"
+        os.environ["FAKE_GROK_CHILD"] = str(child_file)
+        box = []
+        runner = threading.Thread(target=lambda: box.append(self.call_run()))
+        runner.start()
+        wait_for(child_file.exists)
+        jid = next((self.state / "jobs").iterdir()).name
+        jobs.result({"job": jid, "cancel": True})
+        runner.join(30)
+        child = int(child_file.read_text())
+        wait_for(lambda: jobs._start_ticks(child) is None)
 
     def test_finish_merge(self):
         text, err = self.call_run()

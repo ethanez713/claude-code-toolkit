@@ -87,7 +87,7 @@ def _running_count():
         return 0
     for entry in root.iterdir():
         meta = _read_meta(entry)
-        if meta and meta.get("status") == "running":
+        if meta and meta.get("status") == "running" and _is_job_process(meta):
             count += 1
     return count
 
@@ -310,16 +310,13 @@ def _prepare(arguments, progress_token):
         os.close(err_fd)
         os.chmod(out_path, 0o600)
         os.chmod(err_path, 0o600)
-    try:
-        pgid = os.getpgid(proc.pid)
-    except OSError:
-        pgid = proc.pid
     version = grok_version(grok)
     meta = {
         "id": jid,
         "round": rnd,
         "pid": proc.pid,
-        "pgid": pgid,
+        "pid_start": _start_ticks(proc.pid),
+        "pgid": proc.pid,
         "started_at": time.time(),
         "mode": mode,
         "kind": kind,
@@ -389,6 +386,8 @@ def _release_child(pid, status):
 
 
 def _own_poll(pid):
+    if pid not in _children:
+        return "foreign", None
     try:
         wpid, status = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -400,12 +399,21 @@ def _own_poll(pid):
     return "exited", _exit_code(status)
 
 
-def _cmdline_has_grok(pid):
+def _start_ticks(pid):
+    """When the process started, in ticks since boot, or None once it is dead or a zombie."""
     try:
-        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return False
-    return b"grok" in raw
+        return None
+    # The command name is in parentheses and may itself hold spaces.
+    state, *fields = text[text.rfind(")") + 2:].split()
+    return None if state in ("Z", "X") else int(fields[18])
+
+
+def _is_job_process(meta):
+    """Whether the job's process is alive, and not a stranger that was given its pid."""
+    started = meta.get("pid_start")
+    return started is not None and _start_ticks(meta.get("pid")) == started
 
 
 def _proc_tree(root_pid):
@@ -470,55 +478,36 @@ def _foreign_billing(offset, tree, started_at=None):
     return sum(1 for line in billing_lines(offset, since) if line["pid"] not in known)
 
 
-def _poll_until_dead(pid, timeout):
+def _poll_until_dead(meta, timeout):
     """Reap our own child as soon as it dies. A zombie still has a /proc entry."""
     deadline = time.monotonic() + timeout
-    foreign = False
     while True:
-        if not foreign:
-            state, code = _own_poll(pid)
-            if state == "exited":
-                return code
-            if state == "foreign":
-                foreign = True
-                continue
-        elif not _cmdline_has_grok(pid):
+        state, code = _own_poll(meta["pid"])
+        if state == "exited":
+            return code
+        if state == "foreign" and not _is_job_process(meta):
             return None
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.2)
 
 
-def _kill_group(pgid, pid):
-    if not isinstance(pgid, int) or pgid <= 0:
-        return None
-    # A re-attached job's pid may have been reused since it ran; never signal a stranger.
-    if pid not in _children and not _cmdline_has_grok(pid):
-        return None
+def _kill_group(meta):
+    if not _is_job_process(meta):
+        return _own_poll(meta["pid"])[1]
+    _signal_group(meta["pgid"], signal.SIGTERM)
+    code = _poll_until_dead(meta, KILL_GRACE_S)
+    # Not only for a leader that outlived the grace period: a child that ignores SIGTERM
+    # stays in the group after the leader exits.
+    _signal_group(meta["pgid"], signal.SIGKILL)
+    return code if code is not None else _poll_until_dead(meta, 2)
+
+
+def _signal_group(pgid, sig):
     try:
-        os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
-        return _reap(pid)
-    code = _poll_until_dead(pid, KILL_GRACE_S)
-    if code is not None or not _cmdline_has_grok(pid):
-        return code
-    try:
-        os.killpg(pgid, signal.SIGKILL)
+        os.killpg(pgid, sig)
     except ProcessLookupError:
         pass
-    return _poll_until_dead(pid, 2)
-
-
-def _reap(pid):
-    try:
-        wpid, status = os.waitpid(pid, os.WNOHANG)
-    except ChildProcessError:
-        _release_child(pid, None)
-        return None
-    if wpid == 0:
-        return None
-    _release_child(pid, status)
-    return _exit_code(status)
 
 
 def _parse_report(text):
@@ -1077,7 +1066,6 @@ def _wait(jid, stop_event, notify_progress):
 
 def _reap_until_done(job_dir, meta, stop_event):
     pid = meta.get("pid")
-    pgid = meta.get("pgid")
     state, code = _own_poll(pid)
     reattached = state == "foreign"
     if state == "exited":
@@ -1085,11 +1073,11 @@ def _reap_until_done(job_dir, meta, stop_event):
         return _finalize(meta, code, False)
     while True:
         if (job_dir / "cancel").exists():
-            code = _kill_group(pgid, pid)
+            code = _kill_group(meta)
             _record_pids(job_dir, _load_pids(job_dir, pid))
             return _finalize(meta, code, reattached)
         if reattached:
-            if not _cmdline_has_grok(pid):
+            if not _is_job_process(meta):
                 _record_pids(job_dir, _load_pids(job_dir, pid))
                 return _finalize(meta, None, True)
         else:

@@ -4,6 +4,7 @@
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -98,6 +99,16 @@ def main():
         return 0
     if mode == "huge":
         emit(huge_text())
+        return 0
+    if mode == "stubborn_child":
+        child = subprocess.Popen([
+            sys.executable, "-c",
+            "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid())); "
+            "os.rename(sys.argv[1] + '.tmp', sys.argv[1]); time.sleep(60)",
+            os.environ["FAKE_GROK_CHILD"],
+        ])
+        child.wait()
         return 0
     if mode == "not_utf8":
         Path(cwd_of(sys.argv), "latin1.txt").write_bytes(b"caf\xe9\n")
