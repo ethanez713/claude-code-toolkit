@@ -60,7 +60,9 @@ An agent that picks up an `[a]` line applies the answer, then deletes the line.
 4. **Live sessions**: `claude agents --json` is liveness, joined by pid to
    `~/.claude/sessions/<pid>.json` for pane and `waitingFor`. Those files alone are not liveness:
    they outlive their process. Pane refs resolve to a tmux socket through
-   `~/.claude/autoresume/panes/`, whose files are `socket<TAB>session<TAB>pane<TAB>cwd`.
+   `~/.claude/autoresume/panes/`, whose files are `socket<TAB>session<TAB>pane<TAB>cwd`. When the
+   listing fails, the board says `live sessions: unknown` in its footer, and `route`, `deliver` and
+   `open` refuse: treating it as "none live" would start a second session in the same tree.
 5. **Runnable work**: plan index rows with status `TODO` or `IN PROGRESS` whose `needs` cell names
    no unfinished row and no open gate; worklog `[ ]` and `[>]` lines whose `needs:` steps are all
    `[x]`, in worklogs changed within `runnable_days`, and not under a heading containing `findings`

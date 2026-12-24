@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 
 from orchestrator.board import CommandError, add, answer, done, scan, snooze
 from orchestrator.markers import marker_id
+from orchestrator.sessions import SessionsUnknown, parse_agents_output
 from support import TempCase, local_noon
 from test_markers import WORKLOG
 from test_plans import FIXTURE
@@ -410,21 +411,22 @@ class SessionBoardTest(TempCase):
         )
 
         def runner():
-            raise RuntimeError("claude failed")
+            raise SessionsUnknown("claude failed")
 
         result = scan(self.config(agents_runner=runner))
         self.assertIn("Pick one", result.text)
+        self.assertIn("live sessions: unknown", result.text)
 
     def test_given_warning_prefixed_agents_when_scanned_then_waiting_shows(self):
         path = self.project("sample")
 
         def runner():
-            return "warning: stale\n" + json.dumps([{
+            return parse_agents_output("warning: stale\n" + json.dumps([{
                 "pid": 4,
                 "status": "waiting",
                 "waitingFor": "Pick a colour",
                 "cwd": str(path),
-            }])
+            }]))
 
         result = scan(self.config(agents_runner=runner))
         self.assertIn("Pick a colour", result.text)

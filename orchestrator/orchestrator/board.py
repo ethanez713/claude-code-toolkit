@@ -31,7 +31,7 @@ from orchestrator.projects import (
     read_worklog_files,
     worklog_for,
 )
-from orchestrator.sessions import live_sessions
+from orchestrator.sessions import SessionsUnknown, live_sessions
 from orchestrator.sweep import candidates_for
 
 
@@ -71,6 +71,13 @@ class ScanResult:
     snoozed: int = 0
     backlog: int = 0
     orphans: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Footer:
+    backlog: int
+    orphans: list[str]
+    sessions_known: bool
 
 
 def _empty_state() -> dict:
@@ -195,11 +202,16 @@ def _marker_record(marker: Marker) -> dict:
     }
 
 
-def _collect(config: Config, state: dict) -> tuple[list[dict], int, list[str]]:
+def _collect(config: Config, state: dict) -> tuple[list[dict], Footer]:
     today = config.today()
     projects = discover_projects(config)
     files, orphans = read_worklog_files(config, projects)
-    sessions = live_sessions(config)
+    try:
+        sessions = live_sessions(config)
+        sessions_known = True
+    except SessionsUnknown:
+        sessions = []
+        sessions_known = False
     busy_paths = set()
     for session in sessions:
         if session.status != "busy" or not session.cwd:
@@ -359,7 +371,7 @@ def _collect(config: Config, state: dict) -> tuple[list[dict], int, list[str]]:
         item["reason"] = ending.reason
         _stamp(item, ending.ended.date().isoformat(), state, today)
         items.append(item)
-    return items, backlog, sorted(orphans)
+    return items, Footer(backlog, sorted(orphans), sessions_known)
 
 
 def _apply_snooze(items: list[dict], state: dict, today: date) -> tuple[list[dict], int]:
@@ -397,7 +409,7 @@ def _arrange(items: list[dict]) -> list[dict]:
     return ordered
 
 
-def render(items: list[dict], snoozed: int, backlog: int, orphans: list[str]) -> str:
+def render(items: list[dict], snoozed: int, footer: Footer) -> str:
     lines: list[str] = []
     for section in SECTIONS:
         group = [item for item in items if item["section"] == section]
@@ -411,18 +423,20 @@ def render(items: list[dict], snoozed: int, backlog: int, orphans: list[str]) ->
                 f"{item['text']}  {item['age']}d  {item['id']}"
             )
         lines.append("")
-    orphan_text = ", ".join(orphans) if orphans else "none"
-    lines.append(f"snoozed {snoozed} · backlog {backlog} · orphans: {orphan_text}")
+    last = f"snoozed {snoozed} · backlog {footer.backlog} · orphans: {', '.join(footer.orphans) or 'none'}"
+    if not footer.sessions_known:
+        last += " · live sessions: unknown"
+    lines.append(last)
     return "\n".join(lines).rstrip() + "\n"
 
 
 def scan(config: Config) -> ScanResult:
     state = load_state(config)
     today = config.today()
-    items, backlog, orphans = _collect(config, state)
+    items, footer = _collect(config, state)
     visible, hidden = _apply_snooze(items, state, today)
     visible = _arrange(visible)
-    text = render(visible, hidden, backlog, orphans)
+    text = render(visible, hidden, footer)
     waiting = sum(1 for item in visible if item["section"] in WAITING)
     state["items"] = visible
     state["waiting"] = waiting
@@ -430,7 +444,10 @@ def scan(config: Config) -> ScanResult:
     save_state(config, state)
     status = text.encode("utf-8")
     atomic_write(config.status_path, status, mode=0o600)
-    return ScanResult(text=text, items=visible, waiting=waiting, snoozed=hidden, backlog=backlog, orphans=orphans)
+    return ScanResult(
+        text=text, items=visible, waiting=waiting, snoozed=hidden,
+        backlog=footer.backlog, orphans=footer.orphans,
+    )
 
 
 def _cache_fresh(state: dict, config: Config) -> bool:

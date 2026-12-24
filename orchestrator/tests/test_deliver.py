@@ -15,6 +15,7 @@ from orchestrator.deliver import (
     route,
 )
 from orchestrator.markers import marker_id
+from orchestrator.sessions import SessionsUnknown
 from support import TempCase
 from test_projects import git
 
@@ -673,6 +674,22 @@ class DeliveryTest(TempCase):
             "-c", str(self.project_path.resolve()),
             "/tmp/wrap 'hello world'",
         ]])
+
+    def test_given_unknown_sessions_when_reached_then_no_window_is_opened(self):
+        def runner():
+            raise SessionsUnknown("claude failed")
+
+        cfg = self.configured()
+        cfg.agents_runner = runner
+        for command in (
+            lambda: deliver(cfg, "sample", "hello"),
+            lambda: open_target(cfg, "sample"),
+            lambda: route(cfg, "sample"),
+        ):
+            with self.subTest(command=command), self.assertRaises(CommandError) as caught:
+                command()
+            self.assertEqual(str(caught.exception), "cannot tell which sessions are live: claude failed")
+        self.assertEqual(self.calls, [])
 
     def test_given_no_pane_when_delivering_then_a_second_window_is_not_opened(self):
         self.write_file("idle", "orig")

@@ -1,8 +1,9 @@
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from orchestrator.sessions import Pane, live_sessions, parse_agents_output, resolve_pane
+from orchestrator.sessions import Pane, SessionsUnknown, live_sessions, parse_agents_output, resolve_pane
 from support import TempCase
 
 
@@ -11,9 +12,13 @@ class AgentsParseTest(TempCase):
         rows = parse_agents_output('warning: stale\n[{"pid": 1, "status": "idle"}]\n')
         self.assertEqual(rows, [{"pid": 1, "status": "idle"}])
 
-    def test_given_garbage_when_parsed_then_empty(self):
-        self.assertEqual(parse_agents_output("nope"), [])
-        self.assertEqual(parse_agents_output(""), [])
+    def test_given_no_agents_when_parsed_then_empty(self):
+        self.assertEqual(parse_agents_output("[]"), [])
+
+    def test_given_output_without_a_list_when_parsed_then_the_sessions_are_unknown(self):
+        for text in ("nope", "", "{}", "[nope]"):
+            with self.subTest(text=text), self.assertRaises(SessionsUnknown):
+                parse_agents_output(text)
 
     def test_given_session_files_alone_when_loaded_then_they_are_not_liveness(self):
         (self.tmp / "sessions" / "99.json").write_text(
@@ -65,7 +70,7 @@ class AgentsParseTest(TempCase):
         )
 
         def runner():
-            return "note\n" + json.dumps([{"pid": 7, "status": "idle", "cwd": str(project)}])
+            return parse_agents_output("note\n" + json.dumps([{"pid": 7, "status": "idle", "cwd": str(project)}]))
 
         sessions = live_sessions(self.config(agents_runner=runner))
         self.assertEqual(sessions[0].status, "waiting")
@@ -92,11 +97,9 @@ class AgentsParseTest(TempCase):
         self.assertEqual(sessions[0].status, "shell")
         self.assertEqual(sessions[0].socket, "/tmp/tmux-1000/ccar")
 
-    def test_given_runner_raises_when_loaded_then_no_sessions(self):
-        def runner():
-            raise RuntimeError("claude failed")
-
-        self.assertEqual(live_sessions(self.config(agents_runner=runner)), [])
+    def test_given_no_claude_on_the_path_when_loaded_then_the_sessions_are_unknown(self):
+        with mock.patch.dict("os.environ", {"PATH": str(self.tmp)}), self.assertRaises(SessionsUnknown):
+            live_sessions(self.config(agents_runner=None))
 
 
 class FullPaneRefTest(unittest.TestCase):

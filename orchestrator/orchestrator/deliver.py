@@ -20,7 +20,7 @@ from orchestrator.projects import (
     project_named,
     read_worklog_files,
 )
-from orchestrator.sessions import LiveSession, live_sessions, read_session_file
+from orchestrator.sessions import LiveSession, SessionsUnknown, live_sessions, read_session_file
 
 
 RULE = "\u2500" * 20
@@ -253,8 +253,12 @@ def _mtime(config: Config, session: LiveSession) -> float:
 
 
 def _choose(config: Config, project: Project, projects: list[Project]) -> LiveSession | None:
+    try:
+        sessions = live_sessions(config)
+    except SessionsUnknown as exc:
+        raise CommandError(f"cannot tell which sessions are live: {exc}") from exc
     found = []
-    for session in live_sessions(config):
+    for session in sessions:
         if not session.cwd:
             continue
         match = match_project(session.cwd, projects)

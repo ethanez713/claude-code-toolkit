@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +16,10 @@ STATUSES = {"idle", "busy", "waiting", "shell"}
 
 # A session file writes its pane as <session>:@<window>.%<pane>.
 _FULL_PANE_REF = re.compile(r"([^:]+):@\d+\.(%\d+)")
+
+
+class SessionsUnknown(Exception):
+    """The live sessions could not be listed, which is not the same as there being none."""
 
 
 @dataclass
@@ -43,21 +47,15 @@ class LiveSession:
 
 def parse_agents_output(text: str) -> list[dict]:
     raw = text.strip()
-    if not raw:
-        return []
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        start = raw.find("[")
-        end = raw.rfind("]")
-        if start < 0 or end <= start:
-            return []
         try:
-            data = json.loads(raw[start:end + 1])
+            data = json.loads(raw[raw.find("["):raw.rfind("]") + 1])
         except json.JSONDecodeError:
-            return []
+            data = None
     if not isinstance(data, list):
-        return []
+        raise SessionsUnknown("claude agents printed no list")
     return [item for item in data if isinstance(item, dict)]
 
 
@@ -70,10 +68,10 @@ def default_agents() -> list[dict]:
             timeout=8,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return []
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SessionsUnknown(f"claude agents failed: {exc}") from exc
     if proc.returncode != 0:
-        return []
+        raise SessionsUnknown(f"claude agents exited {proc.returncode}")
     return parse_agents_output(proc.stdout or "")
 
 
@@ -156,19 +154,7 @@ def resolve_pane(ref: str | None, panes: list[Pane]) -> Pane | None:
 
 
 def live_sessions(config: Config) -> list[LiveSession]:
-    if config.agents_runner is None:
-        entries = default_agents()
-    else:
-        try:
-            result = config.agents_runner()
-        except Exception:
-            return []
-        if isinstance(result, str):
-            entries = parse_agents_output(result)
-        elif isinstance(result, list):
-            entries = [item for item in result if isinstance(item, dict)]
-        else:
-            return []
+    entries = (config.agents_runner or default_agents)()
     panes = load_panes(config.panes_dir)
     sessions = []
     for entry in entries:
