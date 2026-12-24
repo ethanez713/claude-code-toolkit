@@ -136,8 +136,8 @@ comes from the same capture, `Ctx N%` in the status line; unknown context is tre
 threshold.
 
 The send is: type literally, wait 0.5 s, Enter, wait 0.8 s; if the text is still in the box, Enter once
-more, since the command popup can eat the first. Text is collapsed to one line and leading slashes are
-stripped, so a prompt can never run as a command. After `/clear` or `/compact` it polls for idle before
+more, since the command popup can eat the first. Text is collapsed to one line and leading `/`, `!`,
+`&` and `-` are stripped, so a prompt can never run as a slash command, a shell line or a launcher flag. After `/clear` or `/compact` it polls for idle before
 sending, by pid because `/clear` changes the session id: up to 30 s for clear, 600 s for compact.
 Success is the session reaching busy within 15 s; otherwise it reports failure and sends nothing more.
 

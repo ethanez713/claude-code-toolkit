@@ -519,6 +519,15 @@ class DeliveryTest(TempCase):
         self.assertEqual(self.literals, [("clear stay", "idle")])
         self.assertNotIn("/clear", flat(self.calls))
 
+    def test_given_a_shell_or_flag_prefix_when_sent_then_only_the_words_are_typed(self):
+        for text in ("!rm notes", "/!rm notes", "& rm notes", "--rm notes"):
+            with self.subTest(text=text):
+                self.literals.clear()
+                self.write_file("idle", "orig")
+                self.screens = [screen([PROMPT]), screen([PROMPT])]
+                deliver(self.configured(), "sample", text)
+                self.assertEqual(self.literals, [("rm notes", "idle")])
+
     def test_given_a_draft_when_delivering_then_nothing_is_typed(self):
         self.screens = [screen([PROMPT + " SECRET DRAFT"])]
         with self.assertRaises(CommandError) as caught:

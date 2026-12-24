@@ -25,6 +25,8 @@ from orchestrator.sessions import LiveSession, SessionsUnknown, live_sessions, r
 
 RULE = "\u2500" * 20
 PROMPT = "\u276f"
+# Slash command, shell mode, background task, and a flag to the launcher.
+COMMAND_PREFIXES = "/!&-"
 _SGR = re.compile(r"\x1b\[([0-9;]*)m")
 NBSP = "\u00a0"
 TYPE_SECONDS = 0.5
@@ -379,9 +381,7 @@ def _require_ready(config: Config, session: LiveSession) -> None:
 
 
 def _prepare_prompt(text: str) -> str:
-    flat = " ".join(text.split())
-    while flat.startswith("/"):
-        flat = flat[1:].lstrip()
+    flat = " ".join(text.split()).lstrip(COMMAND_PREFIXES + " ")
     if not flat:
         raise CommandError("empty text")
     return flat
