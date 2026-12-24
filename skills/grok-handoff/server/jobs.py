@@ -131,7 +131,7 @@ def grok_version(bin_path):
     global _grok_version
     with _version_lock:
         if _grok_version is None:
-            proc = subprocess.run([bin_path, "--version"], capture_output=True, text=True)
+            proc = subprocess.run([bin_path, "--version"], capture_output=True, text=True, timeout=30)
             _grok_version = (proc.stdout or proc.stderr).strip() or "unknown"
         return _grok_version
 
@@ -156,196 +156,209 @@ def _ensure_exclude(repo):
         fh.write(marker + "\n")
 
 
-def _prepare(arguments, progress_token):
-    """Preconditions, in order. Returns (meta, None) or (None, (text, True))."""
+class Refused(Exception):
+    """A job that must not start, with the reason to show."""
+
+
+def _request(arguments):
+    """The validated arguments, with a resumed job's own settings filled in."""
     task = arguments.get("task")
     if not isinstance(task, str) or task == "":
-        return None, ("task is required", True)
+        raise Refused("task is required")
     job_arg = arguments.get("job")
-    mode = arguments.get("mode", "edit")
-    kind = arguments.get("kind")
-    effort = arguments.get("effort", "high")
-    model = arguments.get("model")
-    max_turns = arguments.get("max_turns") if "max_turns" in arguments else None
-    cwd_arg = arguments.get("cwd")
     existing = None
     if job_arg:
         job_dir = _job_dir(job_arg)
         existing = _read_meta(job_dir) if job_dir else None
         if existing is None:
-            return None, ("no such job", True)
-        mode = existing.get("mode")
-        kind = existing.get("kind")
-        cwd_arg = existing.get("cwd") or existing.get("workdir")
-        if "effort" not in arguments:
-            effort = existing.get("effort") or "high"
-        if "model" not in arguments:
-            model = existing.get("model")
+            raise Refused("no such job")
+        arguments = {
+            "effort": existing.get("effort") or "high",
+            "model": existing.get("model"),
+            **arguments,
+            "mode": existing.get("mode"),
+            "kind": existing.get("kind"),
+            "cwd": existing.get("cwd") or existing.get("workdir"),
+        }
+    mode = arguments.get("mode", "edit")
+    kind = arguments.get("kind")
+    effort = arguments.get("effort", "high")
+    model = arguments.get("model")
+    max_turns = arguments.get("max_turns")
     if mode not in MODES:
-        return None, ("mode must be edit or consult", True)
+        raise Refused("mode must be edit or consult")
     if kind not in KINDS:
-        return None, ("kind is required" if not job_arg else "job has no kind", True)
+        raise Refused("job has no kind" if job_arg else "kind is required")
     if effort not in EFFORTS:
-        return None, ("effort must be low, medium, high, or xhigh", True)
+        raise Refused("effort must be low, medium, high, or xhigh")
     if model is not None and not isinstance(model, str):
-        return None, ("model must be a string", True)
-    if model == "":
-        model = None
+        raise Refused("model must be a string")
     if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int)):
-        return None, ("max_turns must be an integer", True)
-
-    cwd, err = _resolve_cwd(cwd_arg)
-    if err and not job_arg:
-        return None, (err, True)
+        raise Refused("max_turns must be an integer")
+    cwd, err = _resolve_cwd(arguments.get("cwd"))
     if err:
-        return None, (err, True)
+        raise Refused(err)
+    return {"task": task, "mode": mode, "kind": kind, "effort": effort, "model": model or None,
+            "max_turns": max_turns, "cwd": cwd, "existing": existing}
+
+
+def _checked_root(cwd, mode):
+    """The directory Grok will work from: the repo of an edit, the cwd of a consult."""
+    root = cwd
     if mode == "edit":
         top = _git(cwd, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
-            return None, ("cwd is not inside a git work tree", True)
-        checked = Path(top.stdout.strip())
-    else:
-        checked = cwd
-    if _under_private(checked):
-        return None, ("cwd is under a private path", True)
+            raise Refused("cwd is not inside a git work tree")
+        root = Path(top.stdout.strip())
+    if _under_private(root):
+        raise Refused("cwd is under a private path")
     unsafe = doctor.ensure_sandbox()
     if unsafe:
-        return None, (unsafe, True)
+        raise Refused(unsafe)
+    return root
 
+
+def _admit():
+    """The quota reading, once the route and the concurrency cap allow another job."""
     reading = quota.grok_read(True)
-    claude = quota.claude_read()
-    route, reason = quota.route(reading, claude)
+    route, reason = quota.route(reading, quota.claude_read())
     if route == "claude-only":
-        return None, (f"grok unavailable: {reason}", True)
+        raise Refused(f"grok unavailable: {reason}")
     allowed = quota.max_concurrent(reading)
     if _running_count() >= allowed:
-        return None, (f"already {allowed} jobs running, the cap at grok "
-                      f"{quota._num(reading['pct'])}% used", True)
-    grok = shutil.which("grok")
-    if not grok:
-        return None, ("grok is not on PATH", True)
+        raise Refused(f"already {allowed} jobs running, the cap at grok "
+                      f"{quota._num(reading['pct'])}% used")
+    return reading
 
-    if job_arg:
-        if not existing.get("session"):
-            return None, ("job has no session", True)
-        if existing.get("status") == "running":
-            return None, ("job is running", True)
-        if existing.get("status") == "finished":
-            return None, ("job is finished", True)
-        jid = existing["id"]
-        job_dir = _job_dir(jid)
-        rnd = int(existing.get("round") or 1) + 1
-        repo_root = existing.get("repo_root")
-        workdir = existing.get("workdir")
-        branch = existing.get("branch")
-        base_sha = existing.get("base_sha")
-        base_dirty = existing.get("base_dirty") or 0
-        session = existing.get("session")
-    else:
-        jid = _alloc_id()
-        job_dir = events.state_root() / "jobs" / jid
-        job_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(job_dir, 0o700)
-        rnd = 1
-        session = None
-        branch = None
-        base_sha = None
-        base_dirty = 0
-        repo_root = str(checked)
-        workdir = str(cwd)
-        if mode == "edit":
-            repo = Path(repo_root)
-            _ensure_exclude(repo)
-            wt = repo / ".grok-jobs" / jid
-            wt.parent.mkdir(parents=True, exist_ok=True)
-            branch = f"grok/{jid}"
-            added = _git(repo, "worktree", "add", "-b", branch, str(wt), "HEAD")
-            if added.returncode != 0:
-                shutil.rmtree(job_dir, ignore_errors=True)
-                return None, (f"worktree add failed: {(added.stderr or added.stdout).strip()}", True)
-            base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
-            porcelain = _git(repo, "status", "--porcelain")
-            base_dirty = len([ln for ln in porcelain.stdout.splitlines() if ln.strip()])
-            rel = cwd.resolve().relative_to(repo.resolve())
-            workdir = str((wt / rel).resolve())
-            if not Path(workdir).is_dir():
-                _remove_worktree({"repo_root": str(repo), "id": jid, "branch": branch})
-                shutil.rmtree(job_dir, ignore_errors=True)
-                return None, (f"cwd {rel} is not in HEAD, so the worktree has no copy of it", True)
-            repo_root = str(repo.resolve())
 
+def _resumed_job(existing):
+    if not existing.get("session"):
+        raise Refused("job has no session")
+    if existing.get("status") in ("running", "finished"):
+        raise Refused(f"job is {existing['status']}")
+    kept = ("id", "repo_root", "workdir", "branch", "base_sha", "session")
+    return {key: existing.get(key) for key in kept} | {
+        "round": int(existing.get("round") or 1) + 1,
+        "base_dirty": existing.get("base_dirty") or 0,
+    }
+
+
+def _new_job(mode, cwd, root):
+    jid = _alloc_id()
+    job = {"id": jid, "round": 1, "repo_root": str(root), "workdir": str(cwd), "branch": None,
+           "base_sha": None, "base_dirty": 0, "session": None}
+    if mode == "edit":
+        job |= _add_worktree(jid, cwd, root)
+    job_dir = _job_dir(jid)
+    job_dir.mkdir(parents=True)
+    os.chmod(job_dir, 0o700)
+    return job
+
+
+def _add_worktree(jid, cwd, repo):
+    _ensure_exclude(repo)
+    tree = repo / ".grok-jobs" / jid
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    branch = f"grok/{jid}"
+    added = _git(repo, "worktree", "add", "-b", branch, str(tree), "HEAD")
+    if added.returncode != 0:
+        raise Refused(f"worktree add failed: {(added.stderr or added.stdout).strip()}")
+    rel = cwd.resolve().relative_to(repo.resolve())
+    workdir = (tree / rel).resolve()
+    if not workdir.is_dir():
+        _remove_worktree({"repo_root": str(repo), "id": jid, "branch": branch})
+        raise Refused(f"cwd {rel} is not in HEAD, so the worktree has no copy of it")
+    porcelain = _git(repo, "status", "--porcelain")
+    return {
+        "repo_root": str(repo.resolve()),
+        "workdir": str(workdir),
+        "branch": branch,
+        "base_sha": _git(repo, "rev-parse", "HEAD").stdout.strip(),
+        "base_dirty": len([ln for ln in porcelain.stdout.splitlines() if ln.strip()]),
+    }
+
+
+def _spawn(grok, job, request):
+    """Start Grok detached on the job's brief, with its output going to the job directory."""
+    job_dir = _job_dir(job["id"])
+    rnd = job["round"]
+    mode = request["mode"]
     brief = job_dir / f"brief-r{rnd}.md"
-    events.write_private(brief, task)
+    events.write_private(brief, request["task"])
     (job_dir / "cancel").unlink(missing_ok=True)
-
-    sandbox = "claude-edit" if mode == "edit" else "claude-consult"
     argv = [
-        grok, "--prompt-file", str(brief), "--output-format", "json", "--cwd", str(workdir),
-        "--sandbox", sandbox, "--always-approve", "--trust", "--effort", effort,
+        grok, "--prompt-file", str(brief), "--output-format", "json", "--cwd", job["workdir"],
+        "--sandbox", f"claude-{mode}", "--always-approve", "--trust", "--effort", request["effort"],
         "--rules", rules.text(mode), "--deny", "Bash(git push*)",
     ]
-    if model:
-        argv += ["--model", model]
-    if max_turns is not None:
-        argv += ["--max-turns", str(max_turns)]
-    if session:
-        argv += ["--resume", session]
-
-    out_path = job_dir / f"out-r{rnd}.json"
-    err_path = job_dir / f"err-r{rnd}.log"
-    out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
+    if request["model"]:
+        argv += ["--model", request["model"]]
+    if request["max_turns"] is not None:
+        argv += ["--max-turns", str(request["max_turns"])]
+    if job["session"]:
+        argv += ["--resume", job["session"]]
+    out_path, err_path = job_dir / f"out-r{rnd}.json", job_dir / f"err-r{rnd}.log"
+    events.write_private(out_path, "")
+    events.write_private(err_path, "")
+    with open(out_path, "wb") as out, open(err_path, "wb") as err:
         proc = subprocess.Popen(
             argv,
-            cwd=str(workdir),
+            cwd=job["workdir"],
             stdin=subprocess.DEVNULL,
-            stdout=out_fd,
-            stderr=err_fd,
+            stdout=out,
+            stderr=err,
             start_new_session=True,
             env=os.environ | {"GROK_CLAUDE_MCPS_ENABLED": "false", "GROK_CLAUDE_AGENTS_ENABLED": "false"},
         )
-        # Hold the Popen until waitpid. Dropping it puts the child in
-        # subprocess._active, and the next Popen reaps it out from under us.
-        _retain_child(proc)
-    finally:
-        os.close(out_fd)
-        os.close(err_fd)
-        os.chmod(out_path, 0o600)
-        os.chmod(err_path, 0o600)
-    version = grok_version(grok)
-    meta = {
-        "id": jid,
-        "round": rnd,
-        "pid": proc.pid,
-        "pid_start": _start_ticks(proc.pid),
-        "pgid": proc.pid,
+    # Hold the Popen until waitpid. Dropping it puts the child in
+    # subprocess._active, and the next Popen reaps it out from under us.
+    _retain_child(proc)
+    return proc.pid
+
+
+def _start_job(arguments, progress_token):
+    request = _request(arguments)
+    root = _checked_root(request["cwd"], request["mode"])
+    reading = _admit()
+    grok = shutil.which("grok")
+    if not grok:
+        raise Refused("grok is not on PATH")
+    existing = request["existing"]
+    job = _resumed_job(existing) if existing else _new_job(request["mode"], request["cwd"], root)
+    try:
+        version = grok_version(grok)
+        concurrent = _running_count() + 1
+        billing_offset = billing_log_size()
+        pid = _spawn(grok, job, request)
+    except (OSError, subprocess.SubprocessError) as exc:
+        if not existing:
+            _remove_worktree(job)
+            shutil.rmtree(_job_dir(job["id"]), ignore_errors=True)
+        raise Refused(f"grok did not start: {exc}") from exc
+    meta = job | {
+        "pid": pid,
+        "pid_start": _start_ticks(pid),
+        "pgid": pid,
         "started_at": time.time(),
-        "mode": mode,
-        "kind": kind,
-        "effort": effort,
-        "model": model,
-        "cwd": str(cwd),
+        "mode": request["mode"],
+        "kind": request["kind"],
+        "effort": request["effort"],
+        "model": request["model"],
+        "cwd": str(request["cwd"]),
         "claude_socket": os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET"),
-        "repo_root": repo_root,
-        "workdir": str(workdir),
-        "branch": branch,
-        "base_sha": base_sha,
-        "base_dirty": base_dirty,
-        "session": session,
         "status": "running",
         "grok_version": version,
-        "brief_chars": len(task),
+        "brief_chars": len(request["task"]),
         "progress_token": bool(progress_token),
         "grok_pct_before": _pct_of(reading),
         "grok_period_end": reading.get("period_end") if isinstance(reading, dict) else None,
         "grok_fresh_before": _fresh_of(reading),
-        "billing_offset": billing_log_size(),
-        "concurrent_jobs": _running_count() + 1,
-        "max_turns": max_turns,
+        "billing_offset": billing_offset,
+        "concurrent_jobs": concurrent,
+        "max_turns": request["max_turns"],
     }
-    _write_meta(job_dir, meta)
-    return meta, None
+    _write_meta(_job_dir(job["id"]), meta)
+    return meta
 
 
 def _pct_of(reading):
@@ -1103,12 +1116,12 @@ def _reap_until_done(job_dir, meta, stop_event):
 def run(arguments, stop_event=None, progress_token=False, notify_progress=None):
     if not isinstance(arguments, dict):
         return ("arguments must be an object", True)
-    with _gate:
-        meta, err = _prepare(arguments, progress_token)
-        if err:
-            return err
-        jid = meta["id"]
-    return _wait(jid, stop_event, notify_progress if progress_token else None)
+    try:
+        with _gate:
+            meta = _start_job(arguments, progress_token)
+    except Refused as exc:
+        return (str(exc), True)
+    return _wait(meta["id"], stop_event, notify_progress if progress_token else None)
 
 
 def result(arguments, stop_event=None, notify_progress=None):
@@ -1201,6 +1214,8 @@ def _merge(job_dir, meta, message):
     if _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode != 0:
         return ("branch does not exist", True)
     porcelain = _git(repo, "status", "--porcelain", "--untracked-files=no")
+    if porcelain.returncode != 0:
+        return (f"{porcelain.stderr.strip()}\nnothing was changed", True)
     if porcelain.stdout.strip():
         return ("commit your own changes first; nothing was changed", True)
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()

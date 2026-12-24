@@ -17,9 +17,6 @@ INSTRUCTIONS = (
 )
 VERSION = "0.1.0"
 
-_KINDS = ["implement", "fix", "refactor", "tests", "build", "research", "review", "other"]
-_EFFORTS = ["low", "medium", "high", "xhigh"]
-
 TOOLS = [
     {
         "name": "run",
@@ -32,10 +29,10 @@ TOOLS = [
             "properties": {
                 "task": {"type": "string"},
                 "cwd": {"type": "string", "description": "Absolute, or relative to the session's launch directory."},
-                "kind": {"type": "string", "enum": _KINDS},
-                "mode": {"type": "string", "enum": ["edit", "consult"], "default": "edit"},
+                "kind": {"type": "string", "enum": list(jobs.KINDS)},
+                "mode": {"type": "string", "enum": list(jobs.MODES), "default": "edit"},
                 "job": {"type": "string"},
-                "effort": {"type": "string", "enum": _EFFORTS, "default": "high"},
+                "effort": {"type": "string", "enum": list(jobs.EFFORTS), "default": "high"},
                 "model": {"type": "string"},
                 "max_turns": {"type": "integer"},
             },

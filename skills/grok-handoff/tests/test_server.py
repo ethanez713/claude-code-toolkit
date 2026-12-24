@@ -388,6 +388,42 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(doctor.sandbox_toml().read_text(), profile)
         self.assertEqual(self.prompts(), [])
 
+    def test_given_grok_cannot_start_when_run_then_no_worktree_branch_or_job_is_left(self):
+        broken = self.root / "bin" / "grok"
+        broken.unlink()
+        broken.write_bytes(b"\x00 not a program")
+        broken.chmod(0o755)
+        text, err = self.call_run()
+        self.assertTrue(err, text)
+        self.assertIn("grok did not start", text)
+        self.assertEqual(list((self.state / "jobs").iterdir()), [])
+        self.assertEqual(self.git("branch", "--list", "grok/*").stdout.strip(), "")
+        self.assertEqual(list((self.repo / ".grok-jobs").iterdir()), [])
+
+    def test_given_grok_cannot_start_when_a_job_is_resumed_then_its_work_is_kept(self):
+        text, err = self.call_run()
+        self.assertFalse(err, text)
+        jid = self.jid(text)
+        broken = self.root / "bin" / "grok"
+        broken.unlink()
+        broken.write_bytes(b"\x00 not a program")
+        broken.chmod(0o755)
+        text, err = jobs.run({"task": "again", "job": jid})
+        self.assertIn("grok did not start", text)
+        self.assertTrue((self.repo / ".grok-jobs" / jid / "made_by_grok.txt").is_file())
+        out, ferr = jobs.finish({"job": jid, "action": "merge", "message": "land it"})
+        self.assertFalse(ferr, out)
+
+    def test_given_an_unreadable_index_when_merged_then_nothing_is_changed(self):
+        text, err = self.call_run()
+        self.assertFalse(err, text)
+        index = self.repo / ".git" / "index"
+        index.write_text("not an index")
+        out, ferr = jobs.finish({"job": self.jid(text), "action": "merge", "message": "land it"})
+        self.assertTrue(ferr, out)
+        self.assertIn("nothing was changed", out)
+        self.assertEqual(index.read_text(), "not an index")
+
     def test_continuation(self):
         text, err = self.call_run()
         self.assertFalse(err, text)
