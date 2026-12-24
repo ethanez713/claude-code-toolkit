@@ -63,7 +63,7 @@ def text(mode):
 CANARY = "~/.local/state/grok-mcp/canary"
 
 # Credentials, Claude session data, and every store of financial records or PII.
-# When a repo gains such a store, add it here and rerun `doctor.py --install`.
+# When a repo gains such a store, add it here; the next job refreshes the sandbox profile.
 PRIVATE_PATHS = (
     "~/.secrets",
     "~/.ssh",

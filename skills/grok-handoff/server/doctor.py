@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -87,6 +88,41 @@ def dry_run():
         print(f"{pid}  {fact}")
 
 
+def write_sandbox():
+    target = sandbox_toml()
+    tmp = target.with_suffix(".toml.tmp")
+    tmp.write_text(render_sandbox())
+    os.replace(tmp, target)
+
+
+def _profiles_cover_private_paths(text):
+    try:
+        profiles = tomllib.loads(text)["profiles"]
+        denied = [set(profiles[name]["deny"]) for name in ("claude-edit", "claude-consult")]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return all(not os.path.exists(path) or all(path in deny for deny in denied)
+               for path in rules.private_paths())
+
+
+def ensure_sandbox():
+    """Bring the installed profiles up to date. Returns why no job may start, or None.
+
+    The rendered deny lists hold only the paths that existed at the time, so one created
+    since then would be readable to Grok.
+    """
+    try:
+        text = sandbox_toml().read_text()
+    except OSError:
+        text = ""
+    if _profiles_cover_private_paths(text):
+        return None
+    if MARKER in text:
+        write_sandbox()
+        return None
+    return "the sandbox profile is missing or leaves a private path readable; run server/doctor.py --install"
+
+
 def install():
     STATE.mkdir(parents=True, exist_ok=True)
     os.chmod(STATE, 0o700)
@@ -105,9 +141,7 @@ def install():
                 str(target), "rendered"))
             print(f"\n{target} exists without the managed-by marker; not overwriting.")
             return 1
-    tmp = target.with_suffix(".toml.tmp")
-    tmp.write_text(new)
-    os.replace(tmp, target)
+    write_sandbox()
     print(f"installed {target} and canary")
     return 0
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta, timezone
@@ -98,6 +99,7 @@ class ServerTest(unittest.TestCase):
         os.environ["GROK_MCP_PRIVATE_PATHS"] = str(self.root / "private-paths")
         os.environ["GROK_MCP_BURN_WINDOW"] = str(SKILL / "scripts" / "burn_window.py")
         os.environ["CCAR_STATE_JSON"] = str(self.ccar)
+        doctor.write_sandbox()
         self.head = self.git("rev-parse", "HEAD").stdout.strip()
 
     def tearDown(self):
@@ -361,6 +363,29 @@ class ServerTest(unittest.TestCase):
         text, err = jobs.run({"task": "nope", "cwd": str(repo), "kind": "implement"})
         self.assertTrue(err, text)
         self.assertIn("private", text)
+        self.assertEqual(self.prompts(), [])
+
+    def test_given_a_private_path_created_after_install_when_a_job_starts_then_the_profile_denies_it(self):
+        late = self.root / "late-secret"
+        (self.root / "private-paths").write_text(f"{late}\n")
+        doctor.write_sandbox()
+        self.assertNotIn(str(late), doctor.sandbox_toml().read_text())
+        late.write_text("synthetic")
+        text, err = self.call_run()
+        self.assertFalse(err, text)
+        profiles = tomllib.loads(doctor.sandbox_toml().read_text())["profiles"]
+        self.assertIn(str(late), profiles["claude-edit"]["deny"])
+        self.assertIn(str(late), profiles["claude-consult"]["deny"])
+
+    def test_given_no_usable_profile_when_a_job_starts_then_it_is_refused(self):
+        (self.root / "private-paths").write_text(f"{self.root}/ccar.json\n")
+        for profile in ("", "# the user's own file\n", "not toml ["):
+            with self.subTest(profile=profile):
+                doctor.sandbox_toml().write_text(profile)
+                text, err = self.call_run()
+                self.assertTrue(err, text)
+                self.assertIn("doctor.py --install", text)
+                self.assertEqual(doctor.sandbox_toml().read_text(), profile)
         self.assertEqual(self.prompts(), [])
 
     def test_continuation(self):

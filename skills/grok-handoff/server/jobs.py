@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from server import events, quota, rules
+from server import doctor, events, quota, rules
 from server.grok_home import billing_lines, billing_log_size, utc_second
 
 POLL_S = 2
@@ -208,6 +208,9 @@ def _prepare(arguments, progress_token):
         checked = cwd
     if _under_private(checked):
         return None, ("cwd is under a private path", True)
+    unsafe = doctor.ensure_sandbox()
+    if unsafe:
+        return None, (unsafe, True)
 
     reading = quota.grok_read(True)
     claude = quota.claude_read()
