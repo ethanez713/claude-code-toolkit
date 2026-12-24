@@ -91,7 +91,7 @@ class Server:
         self.threads = []
 
     def write(self, msg):
-        data = json.dumps(msg, ensure_ascii=False) + "\n"
+        data = json.dumps(msg) + "\n"
         with self.lock:
             try:
                 self.stdout.write(data)

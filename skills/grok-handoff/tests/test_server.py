@@ -240,6 +240,21 @@ class ServerTest(unittest.TestCase):
         self.assertIn("not JSON", text)
         self.assertTrue(any(rec["event"] == "contract_error" for rec in self.events()))
 
+    def test_given_a_change_that_is_not_utf8_when_run_then_the_patch_keeps_its_bytes(self):
+        self.git("config", "color.ui", "always")
+        self.git("config", "diff.external", "false")
+        os.environ["FAKE_GROK_MODE"] = "not_utf8"
+        text, err = self.call_run()
+        self.assertFalse(err, text)
+        self.assertIn("latin1.txt +1 ", text)
+        self.assertIn(b"\n+caf\xe9\n", (self.state / "jobs" / self.jid(text) / "diff.patch").read_bytes())
+
+    def test_given_output_that_is_not_utf8_when_run_then_the_job_ends_with_an_error(self):
+        os.environ["FAKE_GROK_MODE"] = "bad_bytes"
+        text, err = self.call_run()
+        self.assertTrue(err, text)
+        self.assertIn("not JSON", text)
+
     def test_huge(self):
         os.environ["FAKE_GROK_MODE"] = "huge"
         text, err = self.call_run()

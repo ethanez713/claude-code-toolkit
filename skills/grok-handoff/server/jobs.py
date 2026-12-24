@@ -53,6 +53,7 @@ def _git(repo, *args, input_text=None):
         ["git", "-C", str(repo), *args],
         input=input_text,
         text=True,
+        errors="replace",
         capture_output=True,
         env=os.environ | {"GIT_TERMINAL_PROMPT": "0"},
     )
@@ -560,9 +561,14 @@ def _status_from_text(text):
     return found or "unreported"
 
 
+def _writable(text):
+    """JSON can escape a lone surrogate, which UTF-8 refuses to write or pass to git."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def _parse_output(path):
     try:
-        raw = Path(path).read_text(encoding="utf-8")
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         raw = ""
     try:
@@ -574,7 +580,7 @@ def _parse_output(path):
         return {"status": "error", "reason": "grok CLI contract: not JSON",
                 "report": {}, "data": {}, "text": "", "session": None}
     if data.get("type") == "error":
-        message = str(data.get("message") or "")
+        message = _writable(str(data.get("message") or ""))
         status = "grok_out" if CREDIT_RE.search(message) else "error"
         return {"status": status, "reason": message, "report": {}, "data": data,
                 "text": "", "session": None}
@@ -583,9 +589,7 @@ def _parse_output(path):
         events.log("contract_error", what=f"missing {missing}")
         return {"status": "error", "reason": f"grok CLI contract: missing {missing}",
                 "report": {}, "data": data, "text": str(data.get("text") or ""), "session": None}
-    text = data.get("text") or ""
-    if not isinstance(text, str):
-        text = str(text)
+    text = _writable(str(data.get("text") or ""))
     return {
         "status": _status_from_text(text),
         "reason": "",
@@ -697,11 +701,12 @@ def _commit_and_diff(meta, report):
         )
         if commit.returncode != 0:
             return None, (commit.stderr or commit.stdout or "git commit failed").strip()
-    diff = _git(repo, "diff", "--numstat", meta.get("base_sha") or "HEAD", branch)
-    full = _git(repo, "diff", meta.get("base_sha") or "HEAD", branch)
+    span = (meta.get("base_sha") or "HEAD", branch)
     patch = Path(_job_dir(jid)) / "diff.patch"
-    events.write_private(patch, full.stdout)
-    files, added, deleted = _numstat(diff.stdout)
+    events.write_private(patch, "")
+    # Git writes the patch itself, so a file that is not UTF-8 keeps its bytes.
+    _git(repo, "diff", "--no-color", "--no-ext-diff", f"--output={patch}", *span)
+    files, added, deleted = _numstat(_git(repo, "diff", "--numstat", "--no-color", *span).stdout)
     return (files, added, deleted, patch), None
 
 
@@ -808,7 +813,7 @@ def _finalize(meta, exit_code, reattached):
             loaded = json.loads(out_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 parsed["data"] = loaded
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
     else:
         parsed = _parse_output(out_path)

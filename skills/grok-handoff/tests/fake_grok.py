@@ -99,6 +99,14 @@ def main():
     if mode == "huge":
         emit(huge_text())
         return 0
+    if mode == "not_utf8":
+        Path(cwd_of(sys.argv), "latin1.txt").write_bytes(b"caf\xe9\n")
+        emit(ok_text().replace("added the file", "added caf\ud800"))
+        sys.stdout.flush()
+        return 0
+    if mode == "bad_bytes":
+        sys.stdout.buffer.write(b"caf\xe9 is not json\n")
+        return 0
     if mode == "ok":
         emit(ok_text())
         return 0
