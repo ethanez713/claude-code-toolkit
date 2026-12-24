@@ -1102,9 +1102,6 @@ def median(values):
 
 
 def predicted_dollars(repo, changed, baselines):
-    if changed is None:
-        return None
-
     """Median cost of Claude's own commits of about this size.
 
     Cost per line is not a rate: it falls roughly 35x between a 10-line commit
