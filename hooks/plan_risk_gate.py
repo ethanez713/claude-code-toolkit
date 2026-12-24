@@ -44,9 +44,13 @@ def plan_text(tool_input):
     return "", "none"
 
 
+def is_risk_block(line):
+    return bool(ROUTINE.match(line) or CRITICAL.match(line))
+
+
 def opening_line(text):
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if lines and re.match(r"^#\s+\S", lines[0]):
+    if lines and re.match(r"^#\s+\S", lines[0]) and not is_risk_block(lines[0]):
         lines = lines[1:]
     return lines[0] if lines else ""
 
@@ -78,7 +82,7 @@ def main():
     if not text.strip():
         log(source, "no-plan", first)
         return 0
-    if ROUTINE.match(first) or CRITICAL.match(first):
+    if is_risk_block(first):
         log(source, "pass", first)
         return 0
     log(source, "reject", first)
