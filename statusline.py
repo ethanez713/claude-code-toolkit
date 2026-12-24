@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -44,7 +45,7 @@ def model_label(model):
     if any(c.isdigit() for c in name):
         return name  # display_name already carries the version
     # short number groups only (skip date stamps like 20251001), first two
-    nums = [n for n in re.findall(r"\d+", model.get("id", "")) if len(n) <= 2][:2]
+    nums = [n for n in re.findall(r"\d+", model.get("id") or "") if len(n) <= 2][:2]
     return f"{name} {'.'.join(nums)}" if nums else name
 
 
@@ -82,12 +83,14 @@ def dump_rate_limits(data):
                 "used_percentage": week.get("used_percentage"),
             },
         }
-        tmp = path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(payload, f)
-        os.replace(tmp, path)
-        os.chmod(path, 0o600)
+        fd, tmp = tempfile.mkstemp(dir=state_dir, prefix="state.json.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(payload, f)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
     except Exception:
         pass
 
@@ -96,13 +99,14 @@ def main():
     try:
         data = json.load(sys.stdin)
     except Exception:
+        data = None
+    if not isinstance(data, dict):
         print("")
         return
 
     dump_rate_limits(data)
 
-    # --- head: model + effort + thinking -------------------------------------
-    head = model_label(data.get("model", {}))
+    head = model_label(data.get("model") or {})
 
     effort = (data.get("effort") or {}).get("level")
     if effort:
@@ -113,11 +117,9 @@ def main():
 
     parts = [head]
 
-    # --- context window ------------------------------------------------------
     ctx = data.get("context_window") or {}
     parts.append(f"Ctx {colored_pct(ctx.get('used_percentage'))}")
 
-    # --- rate-limit windows (either may be absent) ---------------------------
     rate_limits = data.get("rate_limits") or {}
     five = rate_limits.get("five_hour")
     week = rate_limits.get("seven_day") or {}
@@ -129,21 +131,16 @@ def main():
             seg += " " + datetime.fromtimestamp(resets_at).strftime("%H:%M")
         parts.append(seg)
 
-    # Weekly bucket, grey and uncolored — it frames the 5h number rather than
-    # demanding action. Reset time omitted: it's the same weekday/hour forever.
     week_used = week.get("used_percentage")
     if week_used is not None:
         parts.append(f"{GREY}⑦ {int(round(week_used))}%{RESET}")
 
-    # --- working directory ---------------------------------------------------
     cwd = (data.get("workspace") or {}).get("current_dir")
     if cwd:
-        # os.path.basename extracts just the final folder name from the full path
         dir_name = os.path.basename(cwd.rstrip("/\\"))
         if dir_name:
             parts.append(f"🖿 /{dir_name}")
 
-    # Join all the parts using the dot separator
     print(" · ".join(parts))
 
 

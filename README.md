@@ -53,7 +53,7 @@ Standard library only, Python 3.12:
 (cd skills/self-improve/scripts && python3 -m unittest test_audit)
 (cd orchestrator && python3 -m unittest discover -s tests)              # synthetic worklogs, no tmux
 (cd skills/android-smoketest/scripts && python3 -m unittest discover)     # synthetic Android modules
-(cd scripts && python3 -m unittest test_check_identifiers -v)           # temp repo, synthetic denylist
+(cd scripts && python3 -m unittest discover)                             # identifier guard, status line
 ```
 
 ## License

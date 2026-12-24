@@ -35,6 +35,6 @@ jobs:
       - name: check-remoteviews
         working-directory: skills/android-smoketest/scripts
         run: python -m unittest discover
-      - name: check-identifiers
+      - name: identifier guard and status line
         working-directory: scripts
-        run: python -m unittest test_check_identifiers -v
+        run: python -m unittest discover
