@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from orchestrator.config import Config
+from orchestrator.config import Config, encoded_path
 from orchestrator.projects import Project
 
 
@@ -26,11 +26,6 @@ class Ending:
     ended: datetime
     reason: str
     snippet: str
-
-
-def transcript_dir_name(path: Path) -> str:
-    text = path.resolve().as_posix()
-    return text.replace("/", "-").replace("_", "-")
 
 
 def _parse_dt(value: str) -> datetime | None:
@@ -181,7 +176,7 @@ def candidates_for(
                 continue
         except OSError:
             continue
-        directory = config.transcripts_dir / transcript_dir_name(project.path)
+        directory = config.transcripts_dir / encoded_path(project.path)
         latest = _latest_transcript(directory)
         if latest is None:
             continue

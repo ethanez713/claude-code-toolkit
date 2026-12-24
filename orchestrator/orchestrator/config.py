@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -10,10 +11,13 @@ from pathlib import Path
 from typing import Callable
 
 
+def encoded_path(path: Path) -> str:
+    """The name Claude Code gives a directory's transcript folder."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path.expanduser().resolve().as_posix())
+
+
 def encoded_prefix(root: Path) -> str:
-    """Worklog stems that mirror a path replace '/' and '_' with '-'."""
-    text = root.expanduser().resolve().as_posix().rstrip("/")
-    return text.replace("/", "-").replace("_", "-") + "-"
+    return encoded_path(root) + "-"
 
 
 def default_repo() -> Path:

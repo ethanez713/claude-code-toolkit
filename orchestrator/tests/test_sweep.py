@@ -224,6 +224,14 @@ class SweepTest(TempCase):
         self.write_jsonl("top", [self.assistant("All finished.")], directory=folder, mtime=2_000)
         self.assertEqual(self.endings(), [])
 
+    def test_given_a_dot_in_the_project_path_when_swept_then_its_transcripts_are_found(self):
+        hidden = self.tmp / ".claude"
+        hidden.mkdir()
+        folder = self.tmp / "transcripts" / (transcript_dirname(self.tmp) + "--claude")
+        self.write_jsonl("sess", [self.assistant("Are you ready?")], directory=folder)
+        found = self.endings(self.config(aliases={"dot-claude": hidden}))
+        self.assertEqual([item.project for item in found], [".claude"])
+
     def test_given_underscore_in_the_project_name_when_swept_then_hyphen_dir_is_used(self):
         app = self.project("my_app")
         hyphen = self.tmp / "transcripts" / transcript_dirname(app)

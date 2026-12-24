@@ -35,6 +35,7 @@ def git(path, *args):
 class StemTest(TempCase):
     def test_given_a_home_when_encoded_then_slashes_become_dashes(self):
         self.assertEqual(encoded_prefix(Path("/home/alice")), "-home-alice-")
+        self.assertEqual(encoded_prefix(Path("/home/alice.b_c")), "-home-alice-b-c-")
 
     def test_given_dashes_and_underscores_when_swapped_then_both_change_together(self):
         self.assertEqual(swap_dashes("my-app"), "my_app")
