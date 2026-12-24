@@ -14,6 +14,7 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -23,16 +24,13 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rules  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from server import rules  # noqa: E402
+from server.grok_home import billing_lines, billing_log_size, grok_home, utc_second  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "sandbox.toml.tmpl"
 MARKER = "# managed-by: grok-handoff doctor.py"
-GROK_HOME = Path(os.environ.get("GROK_HOME", "~/.grok")).expanduser()
-SANDBOX_TOML = GROK_HOME / "sandbox.toml"
-BILLING_LOG = GROK_HOME / "logs" / "unified.jsonl"
-BILLING_MSG = "billing: fetched credits config"
 STATE = Path("~/.local/state/grok-mcp").expanduser()
 CANARY = Path(rules.CANARY).expanduser()
 WRITE_PROBE = Path("~/grok-write-probe").expanduser()
@@ -60,6 +58,10 @@ def grok_bin():
 
 def grok_env():
     return {**os.environ, "GROK_MEMORY": "0", "GROK_CLAUDE_MCPS_ENABLED": "false"}
+
+
+def sandbox_toml():
+    return grok_home() / "sandbox.toml"
 
 
 def render_sandbox():
@@ -94,65 +96,31 @@ def install():
             f.write(secrets.token_hex(16) + "\n")
     os.chmod(CANARY, 0o600)
     new = render_sandbox()
-    if SANDBOX_TOML.exists():
-        old = SANDBOX_TOML.read_text()
+    target = sandbox_toml()
+    if target.exists():
+        old = target.read_text()
         if MARKER not in old:
             sys.stdout.writelines(difflib.unified_diff(
                 old.splitlines(True), new.splitlines(True),
-                str(SANDBOX_TOML), "rendered"))
-            print(f"\n{SANDBOX_TOML} exists without the managed-by marker; not overwriting.")
+                str(target), "rendered"))
+            print(f"\n{target} exists without the managed-by marker; not overwriting.")
             return 1
-    tmp = SANDBOX_TOML.with_suffix(".toml.tmp")
+    tmp = target.with_suffix(".toml.tmp")
     tmp.write_text(new)
-    os.replace(tmp, SANDBOX_TOML)
-    print(f"installed {SANDBOX_TOML} and canary")
+    os.replace(tmp, target)
+    print(f"installed {target} and canary")
     return 0
 
 
-def utc_second(epoch):
-    """The `ts` prefix format of unified.jsonl, to second resolution."""
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(epoch))
-
-
-def logged_since(rec, since):
-    ts = rec.get("ts")
-    return not isinstance(ts, str) or ts[:19] >= since
-
-
 class BillingTail:
-    """New `billing: fetched credits config` lines since construction.
-
-    Grok trims unified.jsonl in place, so the byte offset only narrows the read; the `ts`
-    window decides which lines are new.
-    """
+    """New billing lines since construction."""
 
     def __init__(self):
-        self.offset = BILLING_LOG.stat().st_size if BILLING_LOG.exists() else 0
+        self.offset = billing_log_size()
         self.since = utc_second(time.time())
 
     def fresh(self):
-        if not BILLING_LOG.exists():
-            return []
-        size = BILLING_LOG.stat().st_size
-        start = self.offset if size >= self.offset else 0
-        with open(BILLING_LOG, "rb") as f:
-            f.seek(start)
-            chunk = f.read()
-        lines = []
-        for raw in chunk.splitlines():
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                continue
-            if rec.get("msg") != BILLING_MSG or not logged_since(rec, self.since):
-                continue
-            cfg = (rec.get("ctx") or {}).get("config") or {}
-            lines.append({
-                "pid": rec.get("pid"),
-                "pct": cfg.get("creditUsagePercent"),
-                "end": (cfg.get("currentPeriod") or {}).get("end"),
-            })
-        return lines
+        return billing_lines(self.offset, self.since)
 
 
 def run_grok(args, cwd, timeout=TIMEOUT, model_call=True):
@@ -482,7 +450,7 @@ def tui_startup(extra=(), tail=None, limit=20):
     Returns the pids of the read's process tree, so its billing lines can be told apart
     from the user's own Grok use.
     """
-    cmd = " ".join([grok_bin(), *extra])
+    cmd = shlex.join([grok_bin(), *extra])
     proc = subprocess.Popen(["script", "-qfec", cmd, "/dev/null"], env=grok_env(),
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
@@ -601,7 +569,7 @@ def probe_ask_rules(ctx):
 
 
 def run_probes():
-    if MARKER not in (SANDBOX_TOML.read_text() if SANDBOX_TOML.exists() else "") or not CANARY.exists():
+    if MARKER not in (sandbox_toml().read_text() if sandbox_toml().exists() else "") or not CANARY.exists():
         print("FAIL setup run `doctor.py --install` first")
         return 1
     pong = f"pong-{secrets.token_hex(4)}"

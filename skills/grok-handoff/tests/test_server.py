@@ -15,7 +15,7 @@ from pathlib import Path
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL))
 
-from server import doctor, jobs, quota, rules  # noqa: E402
+from server import doctor, grok_home, jobs, quota, rules  # noqa: E402
 from server.grok_mcp import INSTRUCTIONS, TOOLS  # noqa: E402
 
 JOB_END_FIELDS = (
@@ -497,6 +497,14 @@ class ServerTest(unittest.TestCase):
         offset_before_trim = log.stat().st_size * 10
         self.assertEqual(jobs._foreign_billing(offset_before_trim, set(), started), 1)
 
+    def test_given_odd_log_lines_when_billing_is_read_then_they_are_skipped(self):
+        log = self.home / "logs" / "unified.jsonl"
+        message = "billing: fetched credits config"
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(message) + "\n[]\n" + json.dumps({"msg": message, "ctx": "text"}) + "\n")
+        self.assertEqual([line["pct"] for line in grok_home.billing_lines()], [10, None])
+        self.assertEqual(jobs._foreign_billing(0, set()), 2)
+
     def test_given_relative_cwd_when_resolved_then_anchored_at_server_cwd(self):
         (self.repo / "sub").mkdir()
         prev = os.getcwd()
@@ -528,7 +536,7 @@ class ServerTest(unittest.TestCase):
         record = billing(32, end)
 
         def append(rec):
-            with doctor.BILLING_LOG.open("a", encoding="utf-8") as fh:
+            with grok_home.billing_log().open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
 
         with unittest.mock.patch.object(doctor, "tui_startup", lambda *a, **k: append(record)):

@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from server import doctor, events, quota, rules
+from server import events, quota, rules
+from server.grok_home import billing_lines, billing_log_size, utc_second
 
 POLL_S = 2
 PROGRESS_S = 3
@@ -40,7 +41,6 @@ USAGE_KEYS = (
 )
 CREDIT_RE = re.compile(r"credit|quota|billing|usage limit", re.I)
 KEY_RE = re.compile(r"^(STATUS|SUMMARY|VERIFIED|ASSUMPTIONS|OPEN):\s?(.*)$")
-BILLING_MSG = "billing: fetched credits config"
 ERROR_STATUSES = ("error", "grok_out", "cancelled")
 
 _gate = threading.Lock()
@@ -153,14 +153,6 @@ def _ensure_exclude(repo):
         if text and not text.endswith("\n"):
             fh.write("\n")
         fh.write(marker + "\n")
-
-
-def _billing_offset():
-    path = Path(os.environ.get("GROK_HOME") or "~/.grok").expanduser() / "logs" / "unified.jsonl"
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
 
 
 def _prepare(arguments, progress_token):
@@ -347,7 +339,7 @@ def _prepare(arguments, progress_token):
         "grok_pct_before": _pct_of(reading),
         "grok_period_end": reading.get("period_end") if isinstance(reading, dict) else None,
         "grok_fresh_before": _fresh_of(reading),
-        "billing_offset": _billing_offset(),
+        "billing_offset": billing_log_size(),
         "concurrent_jobs": _running_count() + 1,
         "max_turns": max_turns,
     }
@@ -472,35 +464,9 @@ def _load_pids(job_dir, pid):
 
 
 def _foreign_billing(offset, tree, started_at=None):
-    path = Path(os.environ.get("GROK_HOME") or "~/.grok").expanduser() / "logs" / "unified.jsonl"
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return 0
-    start = offset if isinstance(offset, int) and 0 <= offset <= size else 0
-    try:
-        with path.open("rb") as fh:
-            fh.seek(start)
-            chunk = fh.read()
-    except OSError:
-        return 0
-    tree = set(tree) | quota.own_billing_pids()
-    since = doctor.utc_second(started_at) if started_at else ""
-    count = 0
-    for raw in chunk.splitlines():
-        try:
-            rec = json.loads(raw)
-        except ValueError:
-            continue
-        if rec.get("msg") != BILLING_MSG or not doctor.logged_since(rec, since):
-            continue
-        try:
-            pid = int(rec.get("pid"))
-        except (TypeError, ValueError):
-            pid = None
-        if pid not in tree:
-            count += 1
-    return count
+    known = set(tree) | quota.own_billing_pids()
+    since = utc_second(started_at) if started_at else ""
+    return sum(1 for line in billing_lines(offset, since) if line["pid"] not in known)
 
 
 def _poll_until_dead(pid, timeout):

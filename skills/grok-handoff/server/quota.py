@@ -1,14 +1,14 @@
 """Grok and Claude quota reads, and the routing decision."""
 
 import importlib.util
-import os
 import json
+import os
 import threading
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
-from server import events
+from server import doctor, events
+from server.grok_home import billing_lines, billing_log
 
 # self-improve proposes re-tuning these from the report
 GROK_OUT_PCT = 98
@@ -21,7 +21,6 @@ CONSERVE_MIN_H = 36
 CONCURRENCY_TIERS = ((70, 10), (85, 3))
 MIN_CONCURRENT = 1
 
-BILLING_MSG = "billing: fetched credits config"
 DEFAULT_STATUSLINE = "~/.grok/statusline.py"
 DEFAULT_BURN = "~/.claude/skills/grok-handoff/scripts/burn_window.py"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -51,14 +50,6 @@ def _statusline_path():
 
 def _burn_path():
     return os.environ.get("GROK_MCP_BURN_WINDOW", DEFAULT_BURN)
-
-
-def _grok_home():
-    return Path(os.environ.get("GROK_HOME") or "~/.grok").expanduser()
-
-
-def _billing_log():
-    return _grok_home() / "logs" / "unified.jsonl"
 
 
 def _parse_dt(value):
@@ -108,32 +99,8 @@ def _coerce_pct(pct, start, end):
 
 
 def _newest_billing():
-    path = _billing_log()
-    if not path.exists():
-        return None
-    newest = None
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return None
-    for line in lines:
-        if BILLING_MSG not in line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if obj.get("msg") != BILLING_MSG:
-            continue
-        cfg = (obj.get("ctx") or {}).get("config") or {}
-        period = cfg.get("currentPeriod") or {}
-        newest = {
-            "pid": obj.get("pid"),
-            "pct": cfg.get("creditUsagePercent"),
-            "end": period.get("end"),
-            "start": period.get("start"),
-        }
-    return newest
+    lines = billing_lines()
+    return lines[-1] if lines else None
 
 
 def _grok_out_path():
@@ -197,9 +164,8 @@ def _write_fresh_cache(pct):
         mod = _load(_statusline_path())
     except Exception:
         return
-    path = _billing_log()
     try:
-        st = path.stat()
+        st = billing_log().stat()
     except OSError:
         return
     mod._write_cache({"size": st.st_size, "mtime_ns": st.st_mtime_ns, "pct": pct})
@@ -235,10 +201,6 @@ def _record_own_billing(pids):
 
 
 def _read_fresh():
-    from server import doctor
-    home = _grok_home()
-    doctor.GROK_HOME = home
-    doctor.BILLING_LOG = home / "logs" / "unified.jsonl"
     tail = doctor.BillingTail()
     t0 = time.monotonic()
     pids = doctor.tui_startup(tail=tail)
