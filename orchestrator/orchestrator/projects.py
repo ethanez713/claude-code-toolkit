@@ -164,42 +164,25 @@ def _git_env(path: Path) -> dict[str, str]:
     return env
 
 
-def git_facts(path: Path, timeout: float) -> tuple[bool, bool]:
-    """Return (dirty, ahead). A non-repo or a failed git command is neither."""
+def git_facts(path: Path, timeout: float) -> tuple[bool | None, bool]:
+    """Return (dirty, ahead). Dirty is None when git could not say; a non-repo is clean."""
+
+    def git(*args: str) -> str | None:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(path), *args],
+                capture_output=True, timeout=timeout, check=False, env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return proc.stdout.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else None
+
     env = _git_env(path)
-    try:
-        status = subprocess.run(
-            ["git", "-C", str(path), "status", "--porcelain", "--untracked-files=normal"],
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-            env=env,
-        )
-    except (OSError, subprocess.SubprocessError):
+    if not (path / ".git").exists():
         return False, False
-    if status.returncode != 0:
-        return False, False
-    dirty = bool(status.stdout.strip())
-    try:
-        upstream = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "@{upstream}"],
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-            env=env,
-        )
-        if upstream.returncode != 0:
-            return dirty, False
-        count = subprocess.run(
-            ["git", "-C", str(path), "rev-list", "--count", "@{upstream}..HEAD"],
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-            env=env,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return dirty, False
-    if count.returncode != 0:
-        return dirty, False
-    ahead = count.stdout.strip() not in {b"", b"0"}
-    return dirty, ahead
+    status = git("status", "--porcelain", "--untracked-files=normal")
+    if status is None:
+        return None, False
+    # Without an upstream there is nothing to be ahead of, and git reports an error.
+    ahead = git("rev-list", "--count", "@{upstream}..HEAD")
+    return bool(status), ahead not in {None, "0"}

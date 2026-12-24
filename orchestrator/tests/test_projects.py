@@ -130,6 +130,13 @@ class GitFactsTest(TempCase):
         empty = self.project("empty")
         self.assertEqual(git_facts(empty, 5), (False, False))
 
+    def test_given_git_does_not_answer_when_queried_then_dirty_is_unknown(self):
+        path = self.project("sample")
+        git(path, "init", "-b", "main")
+        self.assertEqual(git_facts(path, 0), (None, False))
+        (path / ".git" / "index").write_text("not an index", encoding="utf-8")
+        self.assertEqual(git_facts(path, 5), (None, False))
+
     def test_given_untracked_file_when_queried_then_dirty_and_not_ahead(self):
         path = self.project("sample")
         git(path, "init", "-b", "main")

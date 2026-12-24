@@ -282,6 +282,14 @@ class RouteTest(TempCase):
         self.assertFalse(report.in_progress)
         self.assertFalse(report.tree_clean)
 
+    def test_given_context_over_the_threshold_and_an_unreadable_tree_when_routed_then_action_is_compact(self):
+        project = self.project("sample")
+        git(project, "init", "-b", "main")
+        (project / ".git" / "index").write_text("not an index", encoding="utf-8")
+        self.screen_text = screen([PROMPT], ctx=80)
+        report = route(self.configured([self.attach(project, 7, "idle")]), "sample")
+        self.assertEqual((report.action, report.tree_clean), ("compact", False))
+
     def test_given_a_busy_session_when_routed_then_action_is_wait(self):
         project = self.project("sample")
         self.screen_text = screen([PROMPT], ctx=10)

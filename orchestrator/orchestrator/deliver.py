@@ -349,7 +349,7 @@ def route(config: Config, ref: str) -> RouteReport:
     session = _choose(config, project, projects)
     view = _capture(config, session) if session is not None else PaneView(False, None, None, None)
     in_progress = _in_progress(files, project)
-    tree_clean = not git_facts(project.path, config.git_timeout)[0]
+    tree_clean = git_facts(project.path, config.git_timeout)[0] is False
     return RouteReport(
         project=project.name,
         session=_session_row(session),
