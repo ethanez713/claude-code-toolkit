@@ -106,28 +106,28 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _records(path: str, only: re.Pattern | None = None):
+    """The JSON objects of a .jsonl file, skipping lines that are not one or do not match `only`."""
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    with fh:
+        for line in fh:
+            if only and not only.search(line):
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rec, dict):
+                yield rec
+
+
 def iter_sessions():
     """Yield (project, session id, records) for each transcript, one file at a time."""
     for path in sorted(transcripts()):
-        records = []
-        try:
-            fh = open(path, errors="replace")
-        except OSError:
-            continue
-        with fh:
-            for line in fh:
-                if not line.strip():
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(rec, dict):
-                    records.append(rec)
-        name = os.path.basename(path)
-        if name.endswith(".jsonl"):
-            name = name[:-len(".jsonl")]
-        yield proj_of(path), name, records
+        yield proj_of(path), os.path.basename(path)[:-len(".jsonl")], list(_records(path))
 
 
 def _contains_command(value) -> bool:
@@ -213,52 +213,24 @@ def empty_state() -> dict:
     return {"fixes": [], "dismissed": []}
 
 
-def read_state() -> dict:
+def load_state() -> dict | None:
+    """The fix registry, or None when it exists but cannot be used."""
     path = fixes_path()
     try:
         with open(path) as fh:
             data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError("expected an object")
+        state = empty_state() | {key: data[key] for key in ("fixes", "dismissed") if key in data}
+        for key, value in state.items():
+            if not isinstance(value, list):
+                raise ValueError(f"{key} is not a list")
+        return state
     except FileNotFoundError:
         return empty_state()
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"warn: {path}: {exc}", file=sys.stderr)
-        return empty_state()
-    if not isinstance(data, dict):
-        print(f"warn: {path}: expected an object", file=sys.stderr)
-        return empty_state()
-    fixes = data.get("fixes")
-    dismissed = data.get("dismissed")
-    return {
-        "fixes": fixes if isinstance(fixes, list) else [],
-        "dismissed": dismissed if isinstance(dismissed, list) else [],
-    }
-
-
-def load_state_strict() -> dict | None:
-    path = fixes_path()
-    try:
-        with open(path) as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
-        return empty_state()
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"cannot read {path}: {exc}", file=sys.stderr)
         return None
-    if not isinstance(data, dict):
-        print(f"cannot read {path}: expected an object", file=sys.stderr)
-        return None
-    fixes = data.get("fixes")
-    dismissed = data.get("dismissed")
-    if "fixes" in data and not isinstance(fixes, list):
-        print(f"cannot read {path}: fixes is not a list", file=sys.stderr)
-        return None
-    if "dismissed" in data and not isinstance(dismissed, list):
-        print(f"cannot read {path}: dismissed is not a list", file=sys.stderr)
-        return None
-    return {
-        "fixes": fixes if isinstance(fixes, list) else [],
-        "dismissed": dismissed if isinstance(dismissed, list) else [],
-    }
 
 
 def save_state(data: dict) -> None:
@@ -345,7 +317,7 @@ def iter_views():
 
 
 def cmd_digest(args) -> int:
-    data = read_state()
+    data = load_state() or empty_state()
     fix_rules = _fix_rules(data)
     dismissed_rules = _dismissed_rules(data)
     buckets: dict[str, Bucket] = {}
@@ -469,7 +441,7 @@ def _views() -> list[SessionView]:
 
 
 def cmd_fixes(args) -> int:
-    data = read_state()
+    data = load_state() or empty_state()
     views = _views()
     fixes = [f for f in data["fixes"] if isinstance(f, dict)]
     print(f"# fixes: {len(fixes)} registered")
@@ -548,7 +520,7 @@ def cmd_fixes_add(args) -> int:
     if parse_ts(shipped) is None:
         print(f"invalid --shipped: {args.shipped}", file=sys.stderr)
         return 1
-    data = load_state_strict()
+    data = load_state()
     if data is None:
         return 1
     if any(isinstance(fix, dict) and fix.get("id") == args.id for fix in data["fixes"]):
@@ -582,7 +554,7 @@ def cmd_fixes_add(args) -> int:
 def cmd_fixes_dismiss(args) -> int:
     if not check_regex(args.signature, "signature"):
         return 1
-    data = load_state_strict()
+    data = load_state()
     if data is None:
         return 1
     data["dismissed"].append({"signature": args.signature, "reason": args.reason})
@@ -599,96 +571,93 @@ def _skill_names() -> list[str]:
     return out
 
 
-# Skills followed by behaviour, not the Skill tool: their trigger is a task shape,
-# so a low invocation count is expected and is NOT evidence they are dead.
-BEHAVIOUR_TRIGGERED = {"review", "write-tests", "organize", "refine-spec",
-                       "orchestrator-bootstrap", "create-skill"}
+# Decoding every line of every transcript is slow; only these can hold a skill or a file write.
+_SKILL_LINE = re.compile(r'skill|command-name|"Write"|"Edit"|"MultiEdit"', re.I)
+_COMMAND_NAME = re.compile(r"<command-name>/?([a-z0-9-]+)")
+
+
+@dataclass
+class SkillUse:
+    count: Counter = field(default_factory=Counter)
+    last: dict = field(default_factory=lambda: defaultdict(str))
+    first_test_write: dict = field(default_factory=dict)  # session -> timestamp
+    loaded_write_tests: set = field(default_factory=set)  # sessions
+
+    def add(self, skill, session: str, ts: str) -> None:
+        if not isinstance(skill, str):
+            return
+        self.count[skill] += 1
+        self.last[skill] = max(self.last[skill], ts)
+        if skill == "write-tests":
+            self.loaded_write_tests.add(session)
+
+
+def collect_skill_use() -> SkillUse:
+    is_test_path = _is_test_path()
+    use = SkillUse()
+    for path in transcripts():
+        session = os.path.basename(path)[:-len(".jsonl")]
+        for rec in _records(path, _SKILL_LINE):
+            ts = rec.get("timestamp") if isinstance(rec.get("timestamp"), str) else ""
+            message = rec.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                command = _COMMAND_NAME.search(content)
+                if command:
+                    use.add(command.group(1), session, ts)
+                continue
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                    continue
+                payload = block.get("input") if isinstance(block.get("input"), dict) else {}
+                if block.get("name") == "Skill":
+                    use.add(payload.get("skill"), session, ts)
+                elif block.get("name") in ("Write", "Edit", "MultiEdit"):
+                    target = payload.get("file_path")
+                    if isinstance(target, str) and is_test_path(target):
+                        use.first_test_write.setdefault(session, ts)
+    return use
+
+
+def _gate_denials(since: str) -> list[dict] | None:
+    """The write-tests gate's logged denials, or None when it has no log."""
+    if not os.path.exists(GATE_LOG):
+        return None
+    return [entry for entry in _records(GATE_LOG)
+            if not entry.get("already_invoked") and str(entry.get("ts") or "") >= since[:19]]
 
 
 def cmd_skills(args) -> int:
-    is_test_path = _is_test_path()
-    inv: Counter = Counter()
-    last: dict[str, str] = defaultdict(str)
-    cmd_re = re.compile(r"<command-name>/?([a-z0-9-]+)")
-    # write-tests coverage: first test-file write per session, and whether the skill fired.
-    test_write_ts: dict[str, str] = {}
-    wt_sessions: set[str] = set()
-    for f in transcripts():
-        session = os.path.basename(f)[:-len(".jsonl")]
-        try:
-            fh = open(f, errors="replace")
-        except OSError:
-            continue
-        with fh:
-            for line in fh:
-                if ("skill" not in line.lower() and "command-name" not in line
-                        and '"Write"' not in line and '"Edit"' not in line
-                        and '"MultiEdit"' not in line):
-                    continue
-                try:
-                    o = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                ts = o.get("timestamp", "")
-                c = o.get("message", {}).get("content")
-                if isinstance(c, list):
-                    for b in c:
-                        if not (isinstance(b, dict) and b.get("type") == "tool_use"):
-                            continue
-                        if b.get("name") in ("Write", "Edit", "MultiEdit"):
-                            p = (b.get("input") or {}).get("file_path") or ""
-                            if is_test_path(p) and session not in test_write_ts:
-                                test_write_ts[session] = ts
-                            continue
-                        if b.get("name") != "Skill":
-                            continue
-                        s = (b.get("input") or {}).get("skill", "?")
-                        if s == "write-tests":
-                            wt_sessions.add(session)
-                        inv[s] += 1
-                        if ts > last[s]:
-                            last[s] = ts
-                elif isinstance(c, str):
-                    m = cmd_re.search(c)
-                    if m:
-                        s = m.group(1)
-                        inv[s] += 1
-                        if ts > last[s]:
-                            last[s] = ts
+    use = collect_skill_use()
+    installed = _skill_names()
 
-    print("# skill usage (Skill tool + /slash invocations). Behaviour-triggered skills")
-    print("# are marked [B]: a low count is expected, judge them by whether the work happened.\n")
+    print("# skill usage (Skill tool + /slash invocations). Skills fire by behaviour, so a low")
+    print("# count is not evidence that one is dead: judge it by whether its work came up.\n")
     print(f"  {'skill':26} {'invocations':>11}  {'last used':>10}")
-    for name in _skill_names():
-        n = inv.get(name, 0)
-        tag = " [B]" if name in BEHAVIOUR_TRIGGERED else ""
-        flag = ""
-        if n == 0:
-            flag = "  <- DEAD?" if name not in BEHAVIOUR_TRIGGERED else "  <- 0 explicit; verify by behaviour"
-        print(f"  {name+tag:26} {n:>11}  {last.get(name,'-')[:10]:>10}{flag}")
-    # write-tests is gated on a session's first test-file write (PreToolUse); this is its metric.
+
+    def row(name):
+        return f"  {name:26} {use.count[name]:>11}  {use.last.get(name, '-')[:10]:>10}"
+
+    for name in installed:
+        print(row(name) + ("" if use.count[name] else "  <- check whether its work came up"))
+
     since = args.since or ""
-    wrote = {s for s, ts in test_write_ts.items() if ts >= since}
-    fired = wrote & wt_sessions
+    wrote = {s for s, ts in use.first_test_write.items() if ts >= since}
+    fired = wrote & use.loaded_write_tests
     pct = f"{100 * len(fired) / len(wrote):.0f}%" if wrote else "n/a"
     print(f"\n# write-tests coverage{' since ' + since if since else ' (all-time)'}: "
           f"{len(wrote)} sessions wrote test files, {len(fired)} invoked write-tests ({pct})")
-    try:
-        with open(GATE_LOG) as fh:
-            gated = [json.loads(l) for l in fh if l.strip()]
-    except (OSError, json.JSONDecodeError):
-        gated = []
-    denied = [g for g in gated if not g.get("already_invoked") and g.get("ts", "") >= since[:19]]
-    if gated:
-        followed = sum(1 for g in denied if g.get("session") in wt_sessions)
+    denied = _gate_denials(since)
+    if denied is not None:
+        followed = sum(1 for entry in denied if entry.get("session") in use.loaded_write_tests)
         print(f"  gate denied {len(denied)} session(s); {followed} then invoked the skill")
 
-    # Invoked names with no skill dir = deleted skills still referenced in history.
-    ghosts = {s for s in inv if s not in set(_skill_names()) and not s.startswith(("clear", "model", "effort"))}
+    ghosts = sorted(s for s in use.count
+                    if s not in installed and not s.startswith(("clear", "model", "effort")))
     if ghosts:
         print("\n# invoked but no SKILL.md (deleted or built-in), for reference:")
-        for s in sorted(ghosts):
-            print(f"  {s:26} {inv[s]:>11}  {last.get(s,'-')[:10]:>10}")
+        for name in ghosts:
+            print(row(name))
     return 0
 
 

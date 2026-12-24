@@ -463,6 +463,64 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(data["fixes"][0]["problem"], "first problem")
         self.assertEqual(data["fixes"][0]["status"], "pending")
 
+    def install_skill(self, name):
+        directory = self.home / ".claude" / "skills" / name
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+
+    def write_gate_log(self, *lines):
+        logs = self.home / ".claude" / "logs"
+        logs.mkdir()
+        (logs / "write_tests_gate.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_given_records_of_odd_shapes_when_skills_are_counted_then_the_rest_still_count(self):
+        self.install_skill("review")
+        self.write_session("garden", "one", [
+            "a skill named in a bare string",
+            {"type": "skill", "message": None},
+            {"type": "skill", "message": "text"},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Skill", "input": None},
+                {"type": "tool_use", "name": "Edit", "input": ["x"]},
+            ]}},
+            {"type": "assistant", "timestamp": None, "message": {"content": [
+                {"type": "tool_use", "name": "Skill", "input": {"skill": "review"}}]}},
+            tool_use("2026-05-05T00:00:00+00:00", "Skill", {"skill": "review"}),
+            slash("2026-05-06T00:00:00+00:00", "review"),
+        ])
+        proc = self.audit("skills")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout, r"review +3 +2026-05-06")
+
+    def test_given_an_installed_skill_never_invoked_when_counted_then_it_is_not_called_dead(self):
+        self.install_skill("test-drive")
+        proc = self.audit("skills")
+        self.assertRegex(proc.stdout, r"test-drive +0 .*check whether its work came up")
+        self.assertNotIn("DEAD", proc.stdout)
+
+    def test_given_sessions_that_wrote_tests_when_counted_then_coverage_and_gate_results_are_reported(self):
+        ts = "2026-05-05T00:00:00+00:00"
+        test_file = {"file_path": "/repo/test_app.py"}
+        self.write_session("garden", "with", [
+            tool_use(ts, "Skill", {"skill": "write-tests"}), tool_use(ts, "Write", test_file)])
+        self.write_session("garden", "without", [tool_use(ts, "Edit", test_file)])
+        self.write_session("garden", "code-only", [tool_use(ts, "Edit", {"file_path": "/repo/app.py"})])
+        self.write_gate_log(
+            json.dumps({"ts": ts, "session": "with", "already_invoked": False}),
+            "half a li", "null",
+            json.dumps({"ts": ts, "session": "without", "already_invoked": False}))
+        proc = self.audit("skills")
+        self.assertIn("2 sessions wrote test files, 1 invoked write-tests (50%)", proc.stdout)
+        self.assertIn("gate denied 2 session(s); 1 then invoked the skill", proc.stdout)
+
+    def test_given_an_unreadable_registry_when_a_fix_is_dismissed_then_it_is_not_overwritten(self):
+        registry = self.state / "fixes.json"
+        registry.write_text("{ half", encoding="utf-8")
+        proc = self.audit("fixes", "dismiss", "--signature", "x", "--reason", "y")
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(registry.read_text(encoding="utf-8"), "{ half")
+        self.assertEqual(self.audit("digest").returncode, 0)
+
     def test_given_a_signature_and_a_reason_when_dismissed_then_it_is_appended(self):
         proc = self.audit("fixes", "dismiss", "--signature", "exit code 2", "--reason", "known noise")
         self.assertEqual(proc.returncode, 0, proc.stderr)
