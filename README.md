@@ -72,7 +72,7 @@ back to the model as the reason. With the line added, `ExitPlanMode` goes throug
 <img src="docs/screenshots/statusline.png" width="80%" alt="Status line at low and high usage">
 
 **Status line.** Model and effort, context use, the 5-hour window with its reset time, and
-the 7-day window, each coloured by how close it is to its limit.
+the 7-day window. Colour appears only when context or the 5-hour window runs high.
 
 <img src="docs/screenshots/check-remoteviews.png" width="80%" alt="check_remoteviews.py on a broken widget">
 

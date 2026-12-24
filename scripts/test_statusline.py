@@ -35,16 +35,26 @@ class StatusLineTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(SCRIPT)], input=payload, env=env,
                               capture_output=True, text=True)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
-        return ANSI.sub("", proc.stdout)
+        return proc.stdout
+
+    def render_plain(self, payload):
+        return ANSI.sub("", self.render(payload))
 
     def test_given_a_full_payload_when_rendered_then_every_section_shows(self):
         self.assertEqual(
-            self.render(json.dumps(FULL)),
-            "Opus 4.8 hi 💡 · Ctx 8% · ⧗ 24% 08:00 · ⑦ 37% · 🖿 /garden\n")
+            self.render_plain(json.dumps(FULL)),
+            "Opus 4.8 hi · ctx 8% · 5h 24%, resets 08:00 · 7d 37% · garden\n")
 
     def test_given_null_blocks_when_rendered_then_the_line_still_shows(self):
         payload = dict.fromkeys(FULL)
-        self.assertEqual(self.render(json.dumps(payload)), "Claude ✖ · Ctx 0%\n")
+        self.assertEqual(self.render(json.dumps(payload)), "Claude no thinking · ctx 0%\n")
+
+    def test_given_usage_when_rendered_then_only_high_values_are_coloured(self):
+        for used, shown in ((74, "ctx 74% "), (75, "ctx \033[33m75%\033[0m "),
+                            (89, "ctx \033[33m89%\033[0m "), (90, "ctx \033[31m90%\033[0m ")):
+            with self.subTest(used=used):
+                payload = {**FULL, "context_window": {"used_percentage": used}}
+                self.assertIn(shown, self.render(json.dumps(payload)))
 
     def test_given_a_payload_that_is_not_an_object_when_rendered_then_the_line_is_blank(self):
         for payload in ("", "not-json{", "[]", "null"):

@@ -3,19 +3,21 @@
 
 Reads the session JSON on stdin (see code.claude.com/docs/en/statusline) and prints:
 
-  Opus 4.8 hi 💡 · Ctx 8% · ⧗ 24% 16:30 · ⑦ 37% · 🖿 /project_name
+  Opus 4.8 hi · ctx 8% · 5h 24%, resets 16:30 · 7d 37% · project_name
 
   - model display name + version (from display_name, or parsed from model.id)
-  - effort level (abbreviated) and thinking on/off (💡 / ✖), next to the model
-  - Ctx %  = context window used
-  - ⧗ %    = 5-hour rate-limit window used, with 24h-clock reset time
-  - ⑦ %    = 7-day rate-limit window used. Grey and uncolored: it is context for
+  - effort level (abbreviated), and "no thinking" when it is off
+  - ctx %  = context window used
+  - 5h %   = 5-hour rate-limit window used, with 24h-clock reset time. A clock
+             time, not a countdown: the line is only redrawn on activity, so a
+             countdown would freeze while the session waits out the limit.
+  - 7d %   = 7-day rate-limit window used. Always grey: it is context for
              the 5h number, not something to react to. No reset time -- the
              weekly reset is a fixed weekday/hour, so printing it says nothing.
-  Ctx % and 5h % are colored green/yellow/red at <50 / 50-74 / >=75.
+  ctx % and 5h % are plain until they need attention: yellow from 75, red from 90.
   Each rate-limit section is omitted when its block is absent (e.g. early in a
   session, or non Pro/Max). Effort is omitted when the model doesn't support it.
-  - 🖿 /<dir> = the current working directory name
+  - the current working directory name
 """
 import json
 import os
@@ -25,18 +27,16 @@ import tempfile
 import time
 from datetime import datetime
 
-GREEN, YELLOW, RED, RESET = "\033[32m", "\033[33m", "\033[31m", "\033[0m"
+YELLOW, RED, RESET = "\033[33m", "\033[31m", "\033[0m"
 GREY = "\033[90m"
 EFFORT_ABBR = {"low": "lo", "medium": "med", "high": "hi", "xhigh": "xhi", "max": "max"}
 
 
-def pct_color(pct):
-    return GREEN if pct < 50 else YELLOW if pct < 75 else RED
-
-
 def colored_pct(value):
     pct = int(round(value or 0))
-    return f"{pct_color(pct)}{pct}%{RESET}"
+    if pct < 75:
+        return f"{pct}%"
+    return f"{YELLOW if pct < 90 else RED}{pct}%{RESET}"
 
 
 def model_label(model):
@@ -113,33 +113,34 @@ def main():
         head += " " + EFFORT_ABBR.get(effort, effort)
 
     thinking_on = (data.get("thinking") or {}).get("enabled", False)
-    head += " 💡" if thinking_on else " ✖"
+    if not thinking_on:
+        head += " no thinking"
 
     parts = [head]
 
     ctx = data.get("context_window") or {}
-    parts.append(f"Ctx {colored_pct(ctx.get('used_percentage'))}")
+    parts.append(f"ctx {colored_pct(ctx.get('used_percentage'))}")
 
     rate_limits = data.get("rate_limits") or {}
     five = rate_limits.get("five_hour")
     week = rate_limits.get("seven_day") or {}
 
     if five:
-        seg = f"⧗ {colored_pct(five.get('used_percentage'))}"
+        seg = f"5h {colored_pct(five.get('used_percentage'))}"
         resets_at = five.get("resets_at")
         if resets_at:
-            seg += " " + datetime.fromtimestamp(resets_at).strftime("%H:%M")
+            seg += ", resets " + datetime.fromtimestamp(resets_at).strftime("%H:%M")
         parts.append(seg)
 
     week_used = week.get("used_percentage")
     if week_used is not None:
-        parts.append(f"{GREY}⑦ {int(round(week_used))}%{RESET}")
+        parts.append(f"{GREY}7d {int(round(week_used))}%{RESET}")
 
     cwd = (data.get("workspace") or {}).get("current_dir")
     if cwd:
         dir_name = os.path.basename(cwd.rstrip("/\\"))
         if dir_name:
-            parts.append(f"🖿 /{dir_name}")
+            parts.append(dir_name)
 
     print(" · ".join(parts))
 
