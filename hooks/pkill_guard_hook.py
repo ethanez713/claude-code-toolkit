@@ -12,13 +12,16 @@ import json
 import re
 import sys
 
+KILL_COMMAND = re.compile(r"\bp(?:kill|grep)\b")
 KILLER = r"(?:^|[;&|(\n]|\$\()\s*(?:sudo\s+|timeout\s+\S+\s+)?"
 # Text that mentions a kill is not a kill. Refusing it costs more than a missed self-kill.
 PROSE = re.compile(
     r"""(?:-m|--message)\s+(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
     r"""|'[^']*\n[^']*'|"(?:[^"\\]|\\.)*\n(?:[^"\\]|\\.)*\"""")
 PATTERN = r"""('[^']*'|"[^"]*"|[^\s;|&)'"]+)"""
-FLAGS = r"((?:\s+--?[A-Za-z0-9]+(?:\s+\d+)?)*)"
+VALUE_FLAG = r"(?:-[uUgGPst]|--signal)\s"
+FLAGS = (r"((?:\s+(?:" + VALUE_FLAG + r"+[^\s-]\S*|(?!" + VALUE_FLAG
+         + r")--?[A-Za-z0-9]+(?:\s+\d+)?))*)(?:\s+--)?")
 FULL_MATCH = re.compile(r"(?:^|\s)(?:-[A-Za-z0-9]*f|--full)")
 PKILL = re.compile(KILLER + r"pkill" + FLAGS + r"\s+" + PATTERN)
 PGREP = re.compile(KILLER + r"pgrep" + FLAGS + r"\s+" + PATTERN + r"[^;&|\n]*\|\s*xargs[^;&|\n]*\bkill\b")
@@ -33,6 +36,8 @@ REASON = (
 
 
 def self_matching(command: str) -> bool:
+    if not KILL_COMMAND.search(command):
+        return False
     code = PROSE.sub("", HEREDOC.sub("", command))
     for regex in (PKILL, PGREP, KILL_PGREP):
         for flags, pattern in (m.groups() for m in regex.finditer(code)):
@@ -50,7 +55,7 @@ def main() -> int:
     try:
         event = json.loads(sys.stdin.read())
         command = event["tool_input"]["command"]
-    except (json.JSONDecodeError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return 0
     if isinstance(command, str) and self_matching(command):
         json.dump(

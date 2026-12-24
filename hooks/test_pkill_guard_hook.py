@@ -9,12 +9,16 @@ SELF_MATCHING = [
     "pkill -f \"until grep -q\" ; pkill -f replay_takes.sh",
     "pgrep -f 'llama.py --build' | xargs -r kill; cd /tmp",
     "kill $(pgrep -f bin/myapp)",
+    "pkill -f -- gmake",
+    "pkill -u alice -f gmake",
+    "pkill --signal KILL -f gmake",
     "adb -s X shell 'touch stop; pkill -f contend.sh; sleep 1'",
 ]
 
 HARMLESS = [
     "pkill -f '[g]make'",
     "pgrep -f '[l]lama.py' | xargs -r kill",
+    "pkill -f -- '[g]make'",
     "pkill cc1plus",
     "until ! pgrep -f memprobe.sh >/dev/null; do true; done",
     "pgrep -fa gradle",
