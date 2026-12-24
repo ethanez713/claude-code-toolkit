@@ -140,6 +140,19 @@ class NumberingTest(TempCase):
         self.assertEqual(newer["marker"]["mark"], "a")
         self.assertEqual(newer["id"], marker_id("sample", "Newer decide"))
 
+    def test_given_a_snooze_during_a_scan_when_the_scan_saves_then_the_snooze_survives(self):
+        self.project("sample")
+        (self.worklogs / "sample.md").write_text("- [?] decide | anywhere | Pick one\n", encoding="utf-8")
+        cfg = self.config()
+        scan(cfg)
+
+        def snoozing_runner():
+            snooze(self.config(), "1", "2026-11-05")
+            return []
+
+        self.assertEqual(scan(self.config(agents_runner=snoozing_runner)).snoozed, 1)
+        self.assertEqual(scan(cfg).snoozed, 1)
+
     def test_given_bad_date_when_snoozed_then_it_is_refused(self):
         self.project("sample")
         (self.worklogs / "sample.md").write_text(

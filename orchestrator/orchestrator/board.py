@@ -82,7 +82,7 @@ class Footer:
 
 def _empty_state() -> dict:
     return {
-        "scanned_at": None,
+        "counted_at": None,
         "first_seen": {},
         "snooze": {},
         "acked": [],
@@ -112,8 +112,8 @@ def load_state(config: Config) -> dict:
         state["acked"] = [str(item) for item in data["acked"] if isinstance(item, str) and item]
     if isinstance(data.get("items"), list):
         state["items"] = [item for item in data["items"] if isinstance(item, dict)]
-    if isinstance(data.get("scanned_at"), str):
-        state["scanned_at"] = data["scanned_at"]
+    if isinstance(data.get("counted_at"), str):
+        state["counted_at"] = data["counted_at"]
     if isinstance(data.get("waiting"), int):
         state["waiting"] = data["waiting"]
     return state
@@ -430,45 +430,56 @@ def render(items: list[dict], snoozed: int, footer: Footer) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def scan(config: Config) -> ScanResult:
+def _survey(config: Config) -> tuple[dict, list[dict], int, Footer]:
+    """Collect the visible items and update the count, leaving the numbered board alone."""
     state = load_state(config)
-    today = config.today()
     items, footer = _collect(config, state)
-    visible, hidden = _apply_snooze(items, state, today)
+    # Collecting takes seconds, so another command can have snoozed or acknowledged meanwhile.
+    latest = load_state(config)
+    for key in ("snooze", "acked", "items"):
+        state[key] = latest[key]
+    visible, hidden = _apply_snooze(items, state, config.today())
+    state["waiting"] = sum(1 for item in visible if item["section"] in WAITING)
+    state["counted_at"] = config.now().astimezone().isoformat(timespec="seconds")
+    return state, visible, hidden, footer
+
+
+def scan(config: Config) -> ScanResult:
+    state, visible, hidden, footer = _survey(config)
     visible = _arrange(visible)
     text = render(visible, hidden, footer)
-    waiting = sum(1 for item in visible if item["section"] in WAITING)
     state["items"] = visible
-    state["waiting"] = waiting
-    state["scanned_at"] = config.now().astimezone().isoformat(timespec="seconds")
     save_state(config, state)
     status = text.encode("utf-8")
     atomic_write(config.status_path, status, mode=0o600)
     return ScanResult(
-        text=text, items=visible, waiting=waiting, snoozed=hidden,
+        text=text, items=visible, waiting=state["waiting"], snoozed=hidden,
         backlog=footer.backlog, orphans=footer.orphans,
     )
 
 
 def _cache_fresh(state: dict, config: Config) -> bool:
-    stamp = state.get("scanned_at")
+    stamp = state.get("counted_at")
     if not isinstance(stamp, str):
         return False
     try:
-        scanned = datetime.fromisoformat(stamp)
+        counted = datetime.fromisoformat(stamp)
     except ValueError:
         return False
-    if scanned.tzinfo is None:
-        scanned = scanned.astimezone()
-    age = (config.now().astimezone() - scanned).total_seconds()
+    if counted.tzinfo is None:
+        counted = counted.astimezone()
+    age = (config.now().astimezone() - counted).total_seconds()
     return age <= config.count_ttl_seconds
 
 
 def count_waiting(config: Config) -> int:
     state = load_state(config)
     if not _cache_fresh(state, config):
-        return scan(config).waiting
-    return sum(1 for item in state.get("items", []) if item.get("section") in WAITING)
+        # The tmux status line runs this unattended. Renumbering here would point the
+        # numbers on the board the user is reading at other items.
+        state, _visible, _hidden, _footer = _survey(config)
+        save_state(config, state)
+    return state["waiting"]
 
 
 def resolve_ref(config: Config, ref: str) -> dict:

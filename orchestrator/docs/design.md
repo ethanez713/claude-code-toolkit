@@ -82,7 +82,7 @@ Right now (a live session with `status: waiting`) · Decide · Check · Next rea
 backlog count, orphan worklogs.
 
 Waiting and answered items carry a number, oldest first within a section. Numbers are valid until
-the next scan and every command accepts a number or an id. Age is from `since:`, else the first scan
+the next scan (`orch count` is not one) and every command accepts a number or an id. Age is from `since:`, else the first scan
 that saw the id.
 
 ## Commands
@@ -90,7 +90,7 @@ that saw the id.
 | Command | Effect |
 |---|---|
 | `orch` / `orch scan` | Board, as above |
-| `orch count` | `⚑ N` of waiting items, empty when none; rescans only if the last scan is over `count_ttl_seconds` old; never fails loudly, it runs in the tmux status line |
+| `orch count` | `⚑ N` of waiting items, empty when none; recounts only if the last count is over `count_ttl_seconds` old, without touching the board or its numbers; never fails loudly, it runs in the tmux status line |
 | `orch add <project> <kind> <where> "<text>" [--unblocks X] [--gate G]` | Append a `[?]` line with today as `since:`, creating the worklog if absent |
 | `orch answer <ref> "<text>"` | Turn the line into `[a]`, or append one for a gate row; a derived git item is refused |
 | `orch snooze <ref> <YYYY-MM-DD or Nd>` | Hide the item until that date |
