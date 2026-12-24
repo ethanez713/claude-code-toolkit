@@ -158,8 +158,9 @@ class NumberingTest(TempCase):
         (self.worklogs / "sample.md").write_text(
             "- [?] decide | anywhere | Pick one\n", encoding="utf-8"
         )
-        with self.assertRaises(CommandError):
-            snooze(self.config(), "1", "tomorrow")
+        for when in ("tomorrow", "99999999999d"):
+            with self.subTest(when=when), self.assertRaises(CommandError):
+                snooze(self.config(), "1", when)
 
 
 class CommandTest(TempCase):
@@ -188,6 +189,40 @@ class CommandTest(TempCase):
         )
         with self.assertRaises(CommandError):
             answer(cfg, marker_id("sample", "Pick one"), "left | right")
+
+    def test_given_arguments_a_marker_line_cannot_hold_when_added_then_nothing_is_written(self):
+        self.project("sample")
+        for bad in (
+            {"kind": "decision"},
+            {"where": "a | b"},
+            {"where": " "},
+            {"unblocks": "4 | gate: G1"},
+            {"gate": "G1 | x"},
+            {"project_name": "../outside"},
+        ):
+            args = {"project_name": "sample", "kind": "decide", "where": "anywhere", "text": "Pick one", **bad}
+            with self.subTest(bad=bad), self.assertRaises(CommandError):
+                add(self.config(), **args)
+        self.assertEqual(list(self.tmp.rglob("*.md")), [])
+
+    def test_given_a_newline_in_a_field_when_added_then_it_stays_one_line(self):
+        self.project("sample")
+        add(self.config(), "sample", "decide", "any\nwhere", "Pick\none", unblocks="step\n4")
+        self.assertEqual(
+            (self.worklogs / "sample.md").read_text(encoding="utf-8"),
+            "- [?] decide | any where | Pick one | unblocks: step 4 | since: 2026-11-02\n",
+        )
+
+    def test_given_the_same_ask_twice_when_answered_by_id_then_a_number_is_required(self):
+        self.project("sample")
+        path = self.worklogs / "sample.md"
+        body = "- [?] decide | phone | Pick one\n- [?] check | desk | Pick one\n"
+        path.write_text(body, encoding="utf-8")
+        cfg = self.config()
+        scan(cfg)
+        with self.assertRaises(CommandError):
+            answer(cfg, marker_id("sample", "Pick one"), "yes")
+        self.assertEqual(path.read_text(encoding="utf-8"), body)
 
     def test_given_malformed_marker_when_scanned_then_it_shows_in_decide(self):
         self.project("sample")

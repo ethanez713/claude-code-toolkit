@@ -139,7 +139,10 @@ def parse_until(token: str, today: date) -> date | None:
     text = token.strip()
     match = WHEN_RE.fullmatch(text)
     if match:
-        return today + timedelta(days=int(match.group(1)))
+        try:
+            return today + timedelta(days=int(match.group(1)))
+        except OverflowError:
+            return None
     return parse_day(text)
 
 
@@ -494,18 +497,20 @@ def resolve_ref(config: Config, ref: str) -> dict:
             if item.get("number") == number:
                 return item
         raise CommandError(f"no item {ref}")
-    for item in state["items"]:
-        if item.get("id") == token:
-            return item
+    matches = [item for item in state["items"] if item.get("id") == token]
+    if len(matches) > 1:
+        raise CommandError(f"{len(matches)} items share the id {ref}; use a number")
+    if matches:
+        return matches[0]
     raise CommandError(f"no item {ref}")
 
 
-def _clean_text(text: str) -> str:
+def _clean_text(text: str, name: str = "text") -> str:
     cleaned = " ".join(text.split())
     if not cleaned:
-        raise CommandError("empty text")
+        raise CommandError(f"empty {name}")
     if " | " in cleaned:
-        raise CommandError("text cannot contain ' | '")
+        raise CommandError(f"{name} cannot contain ' | '")
     return cleaned
 
 
@@ -582,7 +587,12 @@ def snooze(config: Config, ref: str, when: str) -> ScanResult:
 
 
 def add(config: Config, project_name: str, kind: str, where: str, text: str, unblocks: str | None = None, gate: str | None = None) -> ScanResult:
+    if kind not in KIND_SECTION:
+        raise CommandError(f"bad kind {kind}: use one of {', '.join(KIND_SECTION)}")
+    if "/" in project_name:
+        raise CommandError(f"bad project name {project_name}")
     cleaned = _clean_text(text)
+    where = _clean_text(where, "where")
     projects = discover_projects(config)
     files, _orphans = read_worklog_files(config, projects)
     project = project_named(projects, project_name)
@@ -593,10 +603,10 @@ def add(config: Config, project_name: str, kind: str, where: str, text: str, unb
     fields = {}
     order = []
     if unblocks:
-        fields["unblocks"] = unblocks
+        fields["unblocks"] = _clean_text(unblocks, "unblocks")
         order.append("unblocks")
     if gate:
-        fields["gate"] = gate
+        fields["gate"] = _clean_text(gate, "gate")
         order.append("gate")
     fields["since"] = config.today().isoformat()
     order.append("since")
