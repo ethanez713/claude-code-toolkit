@@ -20,7 +20,6 @@ QUESTION_LINE = re.compile(r"^[ \t]*- \[\?\]")
 @dataclass
 class Ending:
     project: str
-    project_path: Path | None
     session: str
     transcript: Path
     ended: datetime
@@ -199,7 +198,6 @@ def candidates_for(
             continue
         found.append(Ending(
             project=project.name,
-            project_path=project.path,
             session=session,
             transcript=latest,
             ended=ended,
