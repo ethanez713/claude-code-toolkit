@@ -36,8 +36,8 @@ a finding worth surfacing, not one to drop.
    the evidence: error signature, sessions affected, and the concrete diff.
 2. **Surface it in the run summary**, at the top, above ordinary auto-applied changes. Never
    bury a constitution proposal in a backlog the user has to go looking for.
-3. Apply only after explicit in-session approval. Register it with `audit.py fixes add` like any other fix. Approval covers that one diff — it does
-   not carry to the next run.
+3. Apply only after explicit in-session approval. Register it with `audit.py fixes add`
+   like any other fix. Approval covers that one diff — it does not carry to the next run.
 
 Over-restriction is real friction too: the user has asked for over-tight network rules to be
 loosened. Surface it; let the user decide.

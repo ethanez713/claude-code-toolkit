@@ -45,8 +45,7 @@ the paper's unit — it counts re-reads and config tweaks, not generated functio
 compliance proxy was one trivial annotation, not a body of user rules.
 
 **Tested locally in run-000 and not reproduced:** violations per 100 edit steps by session
-quintile were 8.1 / 11.0 / 4.7 / 1.2 / 6.8 across 38 sessions — no late-session trend. See
-`state/BACKLOG.md` § Rejected after measurement.
+quintile were 8.1 / 11.0 / 4.7 / 1.2 / 6.8 across 38 sessions — no late-session trend.
 
 **Therefore:** `edit_steps` is reported as context only, not as a friction finding. Treat any
 published effect size as a hypothesis to test against this box's data before acting on it.
