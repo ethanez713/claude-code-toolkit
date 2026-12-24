@@ -25,7 +25,7 @@ jobs:
         run: python -m unittest discover -s tests -t .
       - name: hooks
         working-directory: hooks
-        run: python -m unittest test_pkill_guard_hook test_worklog_name_gate && python test_write_tests_hook.py
+        run: python -m unittest discover
       - name: self-improve
         working-directory: skills/self-improve/scripts
         run: python -m unittest test_audit

@@ -75,6 +75,15 @@ def already_invoked(transcript_path: str) -> bool:
         return False
 
 
+def log(entry: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
 def main() -> int:
     raw = sys.stdin.read()
     if not raw.strip():
@@ -89,10 +98,8 @@ def main() -> int:
     if not isinstance(session, str) or not session or not claim_session(session):
         return 0
     invoked = already_invoked(event.get("transcript_path") or "")
-    with open(LOG, "a") as fh:
-        fh.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": session,
-                             "file": os.path.basename(file_path_from(event)),
-                             "already_invoked": invoked}) + "\n")
+    log({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": session,
+         "file": os.path.basename(file_path_from(event)), "already_invoked": invoked})
     if invoked:
         return 0
     json.dump(

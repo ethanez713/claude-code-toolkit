@@ -1,108 +1,101 @@
-#!/usr/bin/env python3
-"""Path matching, gate behaviour and stdin contract for write_tests_hook.py.
-
-    python3 hooks/test_write_tests_hook.py
-"""
+"""Path matching, gate behaviour and stdin contract for write_tests_hook.py."""
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
-import sys
 import tempfile
+import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
-spec = importlib.util.spec_from_file_location(
-    "write_tests_hook", Path(__file__).with_name("write_tests_hook.py"))
-h = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(h)
-
-tmp = Path(tempfile.mkdtemp(prefix="wt-hook-test-"))
-h.MARKERS = str(tmp / "markers")
-h.LOG = str(tmp / "gate.jsonl")
-
-failures = []
-
-
-def check(name, got, want):
-    if got != want:
-        failures.append(f"{name}: got {got!r}, want {want!r}")
+import write_tests_hook as hook
 
 
 def event(tool, path, path_key="file_path", session="s1", transcript=""):
-    inp = {path_key: path} if path is not None else {}
-    return {"tool_name": tool, "tool_input": inp, "session_id": session,
+    return {"tool_name": tool, "tool_input": {path_key: path}, "session_id": session,
             "transcript_path": transcript}
 
 
-check("Kotlin *Test.kt", h.is_test_path("app/src/test/java/FooTest.kt"), True)
-check("Python test_*.py", h.is_test_path("test_parser.py"), True)
-check("Python *_test.py", h.is_test_path("parser_test.py"), True)
-check("tests/ directory", h.is_test_path("tests/conftest.py"), True)
-check("src/test/ helper", h.is_test_path("src/test/java/com/foo/Helper.kt"), True)
-check("androidTest", h.is_test_path("app/src/androidTest/java/Launch.kt"), True)
-check("windows slashes", h.is_test_path(r"app\src\test\java\Foo.kt"), True)
-check("production Kotlin", h.is_test_path("app/src/main/java/Foo.kt"), False)
-check("latest.py not test_", h.is_test_path("latest.py"), False)
-check("Contest.kt not *Test.kt", h.is_test_path("Contest.kt"), False)
-check("testing/ is not test/", h.is_test_path("testing/foo.py"), False)
-check("empty", h.is_test_path(""), False)
+class PathTest(unittest.TestCase):
+    def test_given_test_file_paths_when_matched_then_each_is_a_test(self):
+        for path in (
+            "app/src/test/java/FooTest.kt",
+            "test_parser.py",
+            "parser_test.py",
+            "tests/conftest.py",
+            "src/test/java/com/foo/Helper.kt",
+            "app/src/androidTest/java/Launch.kt",
+            r"app\src\test\java\Foo.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(hook.is_test_path(path))
 
-check("Write test path", h.is_test_write(event("Write", "FooTest.kt")), True)
-check("Edit test path", h.is_test_write(event("Edit", "tests/test_foo.py")), True)
-check("path key also works", h.is_test_write(event("Write", "foo_test.py", path_key="path")), True)
-check("Write production", h.is_test_write(event("Write", "src/main/Foo.kt")), False)
-check("Read of a test file", h.is_test_write(event("Read", "FooTest.kt")), False)
-check("missing path", h.is_test_write({"tool_name": "Write", "tool_input": {}}), False)
+    def test_given_production_paths_when_matched_then_none_is_a_test(self):
+        for path in ("app/src/main/java/Foo.kt", "latest.py", "Contest.kt", "testing/foo.py", ""):
+            with self.subTest(path=path):
+                self.assertFalse(hook.is_test_path(path))
 
+    def test_given_a_read_of_a_test_file_when_checked_then_it_is_not_a_test_write(self):
+        self.assertFalse(hook.is_test_write(event("Read", "FooTest.kt")))
 
-def run_stdin(payload: str) -> tuple[int, str]:
-    buf = io.StringIO()
-    old = sys.stdin
-    sys.stdin = io.StringIO(payload)
-    try:
-        with redirect_stdout(buf):
-            code = h.main()
-    finally:
-        sys.stdin = old
-    return code, buf.getvalue()
+    def test_given_no_path_when_checked_then_it_is_not_a_test_write(self):
+        self.assertFalse(hook.is_test_write({"tool_name": "Write", "tool_input": {}}))
+
+    def test_given_the_path_key_when_checked_then_it_is_read_like_file_path(self):
+        self.assertTrue(hook.is_test_write(event("Write", "foo_test.py", path_key="path")))
 
 
-code, out = run_stdin(json.dumps(event("Write", "src/main/Foo.kt", session="gate")))
-check("non-test Write silent", (code, out), (0, ""))
+class GateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.log = self.tmp / "logs" / "gate.jsonl"
+        for name, value in (("MARKERS", self.tmp / "markers"), ("LOG", self.log)):
+            patcher = mock.patch.object(hook, name, str(value))
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-code, out = run_stdin(json.dumps(event("Write", "FooTest.kt", session="gate")))
-check("first test write exits 0", code, 0)
-payload = json.loads(out)["hookSpecificOutput"]
-check("envelope event", payload["hookEventName"], "PreToolUse")
-check("first test write is denied", payload["permissionDecision"], "deny")
-check("deny carries the gate reason", payload["permissionDecisionReason"], h.GATE_REASON)
+    def run_hook(self, payload):
+        out = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(payload)), redirect_stdout(out):
+            self.assertEqual(hook.main(), 0)
+        return out.getvalue()
 
-code, out = run_stdin(json.dumps(event("Edit", "tests/test_x.py", session="gate")))
-check("second test write in session passes", (code, out), (0, ""))
+    def send(self, *args, **kwargs):
+        return self.run_hook(json.dumps(event(*args, **kwargs)))
 
-code, out = run_stdin(json.dumps(event("Write", "BarTest.kt", session="other")))
-check("a new session is gated again", json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+    def test_given_no_log_directory_when_the_first_test_is_written_then_it_is_denied(self):
+        output = json.loads(self.send("Write", "FooTest.kt"))["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "PreToolUse")
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertEqual(output["permissionDecisionReason"], hook.GATE_REASON)
 
-transcript = tmp / "t.jsonl"
-transcript.write_text(json.dumps({"message": {"content": [
-    {"type": "tool_use", "name": "Skill", "input": {"skill": "write-tests"}}]}}) + "\n")
-code, out = run_stdin(json.dumps(event("Write", "FooTest.kt", session="done", transcript=str(transcript))))
-check("skill already invoked passes", (code, out), (0, ""))
+    def test_given_an_unwritable_log_when_the_first_test_is_written_then_it_is_still_denied(self):
+        self.log.parent.write_text("a file where the directory should be")
+        self.assertIn('"deny"', self.send("Write", "FooTest.kt"))
 
-code, out = run_stdin(json.dumps(event("Write", "FooTest.kt", session="")))
-check("missing session silent", (code, out), (0, ""))
+    def test_given_a_production_file_when_written_then_the_hook_is_silent(self):
+        self.assertEqual(self.send("Write", "src/main/Foo.kt"), "")
 
-code, out = run_stdin("")
-check("empty stdin silent", (code, out), (0, ""))
+    def test_given_a_gated_session_when_it_writes_again_then_only_new_sessions_are_denied(self):
+        self.send("Write", "FooTest.kt", session="one")
+        self.assertEqual(self.send("Edit", "tests/test_x.py", session="one"), "")
+        self.assertIn('"deny"', self.send("Write", "BarTest.kt", session="two"))
 
-code, out = run_stdin("not-json{")
-check("malformed stdin silent", (code, out), (0, ""))
+    def test_given_the_skill_was_already_invoked_when_a_test_is_written_then_it_passes(self):
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text(json.dumps({"message": {"content": [
+            {"type": "tool_use", "name": "Skill", "input": {"skill": "write-tests"}}]}}) + "\n")
+        self.assertEqual(self.send("Write", "FooTest.kt", transcript=str(transcript)), "")
+        self.assertTrue(json.loads(self.log.read_text())["already_invoked"])
 
-log = [json.loads(l) for l in Path(h.LOG).read_text().splitlines()]
-check("one log line per gated session", [r["session"] for r in log], ["gate", "other", "done"])
-check("log records prior invocation", [r["already_invoked"] for r in log], [False, False, True])
+    def test_given_unusable_input_when_run_then_the_hook_is_silent(self):
+        for payload in ("", "not-json{", "[]", json.dumps(event("Write", "FooTest.kt", session=""))):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.run_hook(payload), "")
 
-print("\n".join(failures) if failures else "all write-tests hook tests passed")
-sys.exit(1 if failures else 0)
+
+if __name__ == "__main__":
+    unittest.main()
