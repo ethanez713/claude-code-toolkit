@@ -71,6 +71,15 @@ class DimTextTest(unittest.TestCase):
         view = parse_pane(screen(['\u276f \x1b[2mhint\x1b[22m typed']))
         self.assertFalse(view.empty)
 
+    def test_given_coloured_typed_text_when_parsed_then_it_is_a_draft(self):
+        for colour in ("38;2;10;20;30", "38;5;2", "48;2;0;0;0", "38:2::2:2:2"):
+            with self.subTest(colour=colour):
+                view = parse_pane(screen([f"\u276f \x1b[{colour}mtyped text\x1b[0m"]))
+                self.assertEqual((view.empty, view.text), (False, "typed text"))
+
+    def test_given_a_coloured_dim_suggestion_when_parsed_then_the_box_counts_as_empty(self):
+        self.assertTrue(parse_pane(screen(["\u276f \x1b[2;38;5;2mhint\x1b[0m"])).empty)
+
     def test_given_typed_words_that_start_like_a_placeholder_when_parsed_then_it_is_a_draft(self):
         view = parse_pane(screen(['\u276f Try "this" instead']))
         self.assertFalse(view.empty)

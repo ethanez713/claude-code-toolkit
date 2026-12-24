@@ -27,7 +27,7 @@ RULE = "\u2500" * 20
 PROMPT = "\u276f"
 # Slash command, shell mode, background task, and a flag to the launcher.
 COMMAND_PREFIXES = "/!&-"
-_SGR = re.compile(r"\x1b\[([0-9;]*)m")
+_SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 NBSP = "\u00a0"
 TYPE_SECONDS = 0.5
 ENTER_SECONDS = 0.8
@@ -103,6 +103,20 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+def _dim_after(sgr: str, dim: bool) -> bool:
+    params = iter(sgr.split(";"))
+    for param in params:
+        if param in {"38", "48", "58"}:
+            # The colour's own arguments: 5;<index> or 2;<r>;<g>;<b>.
+            for _ in range({"5": 1, "2": 3}.get(next(params, ""), 0)):
+                next(params, None)
+        elif param == "2":
+            dim = True
+        elif param in {"", "0", "22"}:
+            dim = False
+    return dim
+
+
 def _without_dim(line: str) -> str:
     """Drop escape codes and any text drawn dim, which is the TUI's placeholder or suggestion."""
     kept: list[str] = []
@@ -111,11 +125,7 @@ def _without_dim(line: str) -> str:
     for code in _SGR.finditer(line):
         if not dim:
             kept.append(line[position:code.start()])
-        params = code.group(1).split(";") if code.group(1) else ["0"]
-        if "2" in params:
-            dim = True
-        elif "0" in params or "22" in params:
-            dim = False
+        dim = _dim_after(code.group(1), dim)
         position = code.end()
     if not dim:
         kept.append(line[position:])
