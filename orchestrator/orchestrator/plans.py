@@ -15,6 +15,7 @@ _CLOSED_ROW = re.compile(r"(DONE|CLOSED)\b")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _STATUS_WORD = re.compile(r"^(DONE|TODO|IN PROGRESS)\b")
 _SEPARATOR = re.compile(r"^:?-+:?$")
+_COLUMN = re.compile(r"(?<!\\)\|")
 _EMPTY_NEED = {"", "—", "–", "-", "n/a", "none"}
 
 
@@ -81,12 +82,12 @@ def _cells(line: str) -> list[str] | None:
     stripped = line.strip()
     if not stripped.startswith("|"):
         return None
-    parts = stripped.split("|")
+    parts = _COLUMN.split(stripped)
     if parts and parts[0].strip() == "":
         parts = parts[1:]
     if parts and parts[-1].strip() == "":
         parts = parts[:-1]
-    return [part.strip() for part in parts]
+    return [part.strip().replace("\\|", "|") for part in parts]
 
 
 def _is_separator(cells: list[str]) -> bool:

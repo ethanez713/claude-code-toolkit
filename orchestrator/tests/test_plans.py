@@ -78,6 +78,14 @@ class GateCellTest(TempCase):
         )
         self.assertEqual([row.row_id for row in runnable_rows(plan)], ["1"])
 
+    def test_given_an_escaped_pipe_in_a_cell_when_parsed_then_the_columns_stay_aligned(self):
+        plan = parse_plan(
+            "| # | Phase | Outcome | needs | Status |\n"
+            "|---|---|---|---|---|\n"
+            "| 1 | Paint | red \\| blue | — | GATE G1 |\n"
+        )
+        self.assertEqual([(row.text, row.gate) for row in plan.rows], [("Paint — red | blue", "G1")])
+
     def test_given_id_column_not_hash_when_parsed_then_table_is_ignored(self):
         plan = parse_plan(
             "| ID | Phase | Outcome | needs | Status |\n"
