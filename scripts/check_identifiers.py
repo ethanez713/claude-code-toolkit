@@ -20,6 +20,7 @@ CLOSING = (
 )
 # A staged name is not a file line. 0 keeps the path:line: hit format.
 PATH_LINE = 0
+CHANGE_TYPES = "--diff-filter=ACMRT"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
@@ -134,11 +135,17 @@ def new_path(raw):
     return path
 
 
+def split_lines(text):
+    # Git ends a line only at \n. str.splitlines also breaks at \f and
+    # U+2028, and the tail of such an added line has no + marker.
+    return text.split("\n")
+
+
 def added_lines(diff):
     path = None
     new_line = None
     binary = False
-    for line in diff.splitlines():
+    for line in split_lines(diff):
         if line.startswith("diff --git "):
             path = None
             new_line = None
@@ -183,12 +190,12 @@ def collect(patterns, path, line_no, text, hits):
 
 def scan_staged(patterns):
     names = run_git(
-        ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"]
+        ["diff", "--cached", "--name-only", "-z", CHANGE_TYPES]
     )
     if names is None:
         return None
     diff = run_git(
-        ["diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR"]
+        ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", CHANGE_TYPES]
     )
     if diff is None:
         return None
@@ -208,7 +215,7 @@ def repo_root():
 
 
 def scan_all(patterns):
-    names = run_git(["ls-files", "-z"])
+    names = run_git(["ls-files", "-z", "--full-name", ":/"])
     if names is None:
         return None
     root = repo_root()
@@ -223,13 +230,16 @@ def scan_all(patterns):
                 collect(patterns, rel, 1, os.readlink(full), hits)
                 continue
             data = full.read_bytes()
-        except OSError:
+        except (FileNotFoundError, IsADirectoryError):
             continue
+        except OSError:
+            sys.stderr.write(f"unreadable file: {rel}\n")
+            return None
         # Same signal git uses: a NUL means the blob is binary.
         if b"\0" in data:
             continue
         text = data.decode("utf-8", errors="replace")
-        for line_no, line in enumerate(text.splitlines(), 1):
+        for line_no, line in enumerate(split_lines(text), 1):
             collect(patterns, rel, line_no, line, hits)
     return hits
 

@@ -61,10 +61,10 @@ class CheckIdentifiersTest(unittest.TestCase):
     def write_denylist(self, text):
         self.denylist.write_text(text, encoding="utf-8")
 
-    def check(self, *args):
+    def check(self, *args, cwd=None):
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            cwd=self.repo,
+            cwd=cwd or self.repo,
             env=self.env,
             capture_output=True,
             text=True,
@@ -186,3 +186,54 @@ class CheckIdentifiersTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertEqual(err, "notes.txt:2: matches alice\n" + CLOSING)
+
+    def test_given_a_subdirectory_when_all_is_requested_then_the_whole_repo_is_read(self):
+        self.write_denylist("alice\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "inner.txt").write_text("see alice\n", encoding="utf-8")
+        (self.repo / "notes.txt").write_text("see alice\n", encoding="utf-8")
+        self.git("add", ".")
+        code, _out, err = self.check("--all", cwd=self.repo / "docs")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            err, "docs/inner.txt:1: matches alice\nnotes.txt:1: matches alice\n" + CLOSING)
+
+    def test_given_an_unreadable_file_when_all_is_requested_then_the_audit_fails(self):
+        self.write_denylist("alice\n")
+        path = self.repo / "notes.txt"
+        path.write_text("fine\n", encoding="utf-8")
+        self.git("add", "notes.txt")
+        path.chmod(0)
+        code, _out, err = self.check("--all")
+        self.assertEqual((code, err), (1, "unreadable file: notes.txt\n"))
+
+    def test_given_a_file_replaced_by_a_symlink_when_checked_then_its_target_is_scanned(self):
+        self.write_denylist("alice\n")
+        path = self.repo / "notes.txt"
+        path.write_text("fine\n", encoding="utf-8")
+        self.git("add", "notes.txt")
+        self.git("commit", "-m", "add notes")
+        path.unlink()
+        path.symlink_to("/home/alice/notes.txt")
+        self.git("add", "notes.txt")
+        code, _out, err = self.check()
+        self.assertEqual((code, err), (1, "notes.txt:1: matches alice\n" + CLOSING))
+
+    def test_given_an_external_diff_tool_when_checked_then_the_added_lines_are_still_scanned(self):
+        self.write_denylist("alice\n")
+        self.git("config", "diff.external", "true")
+        (self.repo / "notes.txt").write_text("see alice\n", encoding="utf-8")
+        self.git("add", "notes.txt")
+        code, _out, err = self.check()
+        self.assertEqual((code, err), (1, "notes.txt:1: matches alice\n" + CLOSING))
+
+    def test_given_a_form_feed_inside_an_added_line_when_checked_then_the_rest_is_scanned(self):
+        self.write_denylist("alice\n")
+        (self.repo / "notes.txt").write_text("page\x0csee alice\n", encoding="utf-8")
+        self.git("add", "notes.txt")
+        code, _out, err = self.check()
+        self.assertEqual((code, err), (1, "notes.txt:1: matches alice\n" + CLOSING))
+
+
+if __name__ == "__main__":
+    unittest.main()
