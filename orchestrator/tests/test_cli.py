@@ -31,7 +31,7 @@ class CliTest(TempCase):
         )
         code, out, err = run(["count"], self.config())
         self.assertEqual(code, 0)
-        self.assertEqual(out, "⚑ 1\n")
+        self.assertEqual(out, "⚑ 1 orch\n")
         self.assertEqual(err, "")
 
     def test_given_nothing_waiting_when_counted_then_output_is_empty(self):
@@ -44,17 +44,17 @@ class CliTest(TempCase):
         path.write_text("- [?] decide | anywhere | Pick one\n", encoding="utf-8")
         cfg = self.config()
         code, out, _err = run(["count"], cfg)
-        self.assertEqual((code, out), (0, "⚑ 1\n"))
+        self.assertEqual((code, out), (0, "⚑ 1 orch\n"))
         path.write_text(
             path.read_text(encoding="utf-8") + "- [?] decide | anywhere | Second\n",
             encoding="utf-8",
         )
         self.clock["now"] = datetime(2026, 11, 2, 12, 1, tzinfo=timezone.utc)
         code, out, _err = run(["count"], cfg)
-        self.assertEqual((code, out), (0, "⚑ 1\n"))
+        self.assertEqual((code, out), (0, "⚑ 1 orch\n"))
         self.clock["now"] = datetime(2026, 11, 2, 12, 6, tzinfo=timezone.utc)
         code, out, _err = run(["count"], cfg)
-        self.assertEqual((code, out), (0, "⚑ 2\n"))
+        self.assertEqual((code, out), (0, "⚑ 2 orch\n"))
 
     def test_given_a_shown_board_when_a_stale_count_refreshes_then_its_numbers_still_resolve(self):
         self.project("sample")
@@ -68,7 +68,7 @@ class CliTest(TempCase):
             encoding="utf-8",
         )
         self.clock["now"] = datetime(2026, 11, 2, 12, 6, tzinfo=timezone.utc)
-        self.assertEqual(run(["count"], cfg)[1], "⚑ 2\n")
+        self.assertEqual(run(["count"], cfg)[1], "⚑ 2 orch\n")
         self.assertEqual(cfg.status_path.read_bytes(), board)
         run(["answer", "1", "yes"], cfg)
         self.assertIn("Shown first | since: 2026-10-20 | answer: yes", path.read_text(encoding="utf-8"))

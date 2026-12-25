@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None, config: Config | None = None) -> int:
                 config = load_config()
             waiting = count_waiting(config)
             if waiting:
-                print(f"⚑ {waiting}")
+                print(f"⚑ {waiting} orch")
             return 0
         except Exception:
             return 0
