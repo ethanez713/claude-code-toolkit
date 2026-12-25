@@ -78,6 +78,7 @@ class Footer:
     backlog: int
     orphans: list[str]
     sessions_known: bool
+    parked: tuple[str, ...] = ()
 
 
 def _empty_state() -> dict:
@@ -374,7 +375,8 @@ def _collect(config: Config, state: dict) -> tuple[list[dict], Footer]:
         item["reason"] = ending.reason
         _stamp(item, ending.ended.date().isoformat(), state, today)
         items.append(item)
-    return items, Footer(backlog, sorted(orphans), sessions_known)
+    items = [item for item in items if item["project"] not in config.parked]
+    return items, Footer(backlog, sorted(orphans), sessions_known, config.parked)
 
 
 def _apply_snooze(items: list[dict], state: dict, today: date) -> tuple[list[dict], int]:
@@ -427,6 +429,8 @@ def render(items: list[dict], snoozed: int, footer: Footer) -> str:
             )
         lines.append("")
     last = f"snoozed {snoozed} · backlog {footer.backlog} · orphans: {', '.join(footer.orphans) or 'none'}"
+    if footer.parked:
+        last += f" · parked: {', '.join(footer.parked)}"
     if not footer.sessions_known:
         last += " · live sessions: unknown"
     lines.append(last)

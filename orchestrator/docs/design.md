@@ -143,7 +143,8 @@ Success is the session reaching busy within 15 s; otherwise it reports failure a
 
 ## Configuration
 
-`orch.toml`, gitignored, else the committed `orch.example.toml`: `root` (project parent), `exclude` (directories that are not projects), `aliases`
+`orch.toml`, gitignored, else the committed `orch.example.toml`: `root` (project parent), `exclude` (directories that are not projects),
+`parked` (projects whose items stay off the board while nobody works on them; the footer names them), `aliases`
 (worklog stem to directory), `no_git_check` (projects whose git state is noise), `runnable_days`,
 `sweep_days`, `count_ttl_seconds`, `reset_context_pct`, `wrapper` (autoresume launcher),
 `tmux_session`, `default_socket`.

@@ -28,6 +28,7 @@ def default_repo() -> Path:
 class Config:
     root: Path
     exclude: tuple[str, ...] = ()
+    parked: tuple[str, ...] = ()
     aliases: dict[str, Path] = field(default_factory=dict)
     no_git_check: tuple[str, ...] = ()
     runnable_days: int = 14
@@ -84,6 +85,7 @@ def load_config(repo: Path | None = None) -> Config:
     cfg = Config(
         root=_path_value(str(data.get("root", "~"))),
         exclude=tuple(str(item) for item in data.get("exclude") or ()),
+        parked=tuple(str(item) for item in data.get("parked") or ()),
         aliases=aliases,
         no_git_check=tuple(str(item) for item in data.get("no_git_check") or ()),
         runnable_days=int(data.get("runnable_days", 14)),

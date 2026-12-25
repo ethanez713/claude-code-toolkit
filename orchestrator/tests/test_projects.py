@@ -90,6 +90,15 @@ class StemTest(TempCase):
         self.assertIn("Still here", result.text)
         self.assertIn("orphans: missing", result.text)
 
+    def test_given_parked_project_when_scanned_then_only_the_footer_names_it(self):
+        self.project("resting")
+        (self.worklogs / "resting.md").write_text(
+            "- [?] decide | anywhere | Wait for later\n", encoding="utf-8"
+        )
+        result = scan(self.config(parked=("resting",)))
+        self.assertNotIn("Wait for later", result.text)
+        self.assertIn("parked: resting", result.text)
+
     def test_given_hidden_alias_target_when_scanned_then_display_name_is_the_basename(self):
         hidden = self.tmp / ".claude"
         hidden.mkdir()
