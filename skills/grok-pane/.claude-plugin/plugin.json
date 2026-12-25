@@ -1,0 +1,6 @@
+{
+  "name": "grok-pane",
+  "version": "0.1.0",
+  "description": "Live pane that streams the Grok jobs this session delegated: thoughts, messages, tool calls, per-job tabs, cancel.",
+  "types": "./types/index.d.ts"
+}
