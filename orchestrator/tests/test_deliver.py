@@ -2,12 +2,15 @@ import unittest
 import io
 import json
 import os
+import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
+from pathlib import Path
 
 from orchestrator.board import CommandError, scan
 from orchestrator.cli import main
 from orchestrator.deliver import (
+    thaw,
     TmuxResult,
     deliver,
     open_target,
@@ -141,6 +144,26 @@ class PaneParseTest(TempCase):
         view = parse_pane(screen([PROMPT + "\u00a0\u00a0\u00a0"]))
         self.assertTrue(view.empty)
         self.assertEqual(view.text, "")
+
+
+class ThawTest(TempCase):
+    def make(self, state):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "proc/7").mkdir(parents=True)
+        (root / "proc/7/cgroup").write_text("0::/a.slice/b.scope\n")
+        (root / "cg/a.slice/b.scope").mkdir(parents=True)
+        self.freeze = root / "cg/a.slice/b.scope/cgroup.freeze"
+        self.freeze.write_text(state)
+        return root / "proc", root / "cg"
+
+    def test_given_a_frozen_session_when_thawed_then_it_runs_again(self):
+        self.assertTrue(thaw(7, *self.make("1\n")))
+        self.assertEqual(self.freeze.read_text(), "0")
+
+    def test_given_a_running_or_missing_session_when_thawed_then_nothing_happens(self):
+        where = self.make("0\n")
+        self.assertFalse(thaw(7, *where))
+        self.assertFalse(thaw(8, *where))
 
 
 class RouteTest(TempCase):

@@ -8,7 +8,7 @@ import sys
 
 from orchestrator.board import CommandError, acknowledge, add, answer, count_waiting, done, scan, snooze
 from orchestrator.config import Config, load_config
-from orchestrator.deliver import deliver, open_target, route
+from orchestrator.deliver import deliver, open_target, route, wake
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     deliver_cmd.add_argument("text")
     deliver_cmd.add_argument("--reset", choices=("none", "clear", "compact"), default="none")
     deliver_cmd.add_argument("--dry-run", action="store_true")
+    wake_cmd = sub.add_parser("wake")
+    wake_cmd.add_argument("project")
     open_cmd = sub.add_parser("open")
     open_cmd.add_argument("ref")
     return parser
@@ -125,6 +127,9 @@ def main(argv: list[str] | None = None, config: Config | None = None) -> int:
             sys.stdout.write(deliver(
                 config, args.project, args.text, reset=args.reset, dry_run=args.dry_run,
             ))
+            return 0
+        if args.cmd == "wake":
+            sys.stdout.write(wake(config, args.project))
             return 0
         if args.cmd == "open":
             sys.stdout.write(open_target(config, args.ref))

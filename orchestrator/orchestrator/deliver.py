@@ -414,6 +414,28 @@ def _window(config: Config, project: Project, args: list[str]) -> list[str]:
     ]
 
 
+def thaw(pid: int, proc: Path = Path("/proc"), cgroups: Path = Path("/sys/fs/cgroup")) -> bool:
+    """Wake a session whose cgroup is frozen; keys typed into it would stay unread."""
+    try:
+        for line in (proc / str(pid) / "cgroup").read_text().splitlines():
+            if line.startswith("0::/"):
+                freeze = cgroups / line[len("0::/"):] / "cgroup.freeze"
+                if freeze.read_text().strip() == "1":
+                    freeze.write_text("0")
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def wake(config: Config, project_name: str) -> str:
+    projects, _files = _load_projects(config)
+    session = _choose(config, _resolve(config, project_name, projects), projects)
+    if session is None or session.pid is None:
+        raise CommandError("no live session")
+    return "woken\n" if thaw(session.pid) else "already awake\n"
+
+
 def _plan_send(socket: str, pane: str, text: str) -> list[str]:
     target = ["tmux", "-S", socket, "send-keys", "-t", pane]
     return [
@@ -427,6 +449,8 @@ def _plan_send(socket: str, pane: str, text: str) -> list[str]:
 
 def _send_literal(config: Config, session: LiveSession, text: str) -> None:
     # Literal text only. A clearing key would wipe whatever the user is typing.
+    if session.pid is not None and thaw(session.pid):
+        _sleep(config, TYPE_SECONDS)
     socket = session.socket or ""
     pane = session.tmux_pane or ""
     _invoke(config, ["tmux", "-S", socket, "send-keys", "-t", pane, "-l", "--", text])
@@ -441,6 +465,7 @@ def _send_literal(config: Config, session: LiveSession, text: str) -> None:
 def _wait_for(config: Config, pid: int, want: str, timeout: float) -> bool:
     elapsed = 0.0
     while True:
+        thaw(pid)
         if _status(config, pid) == want:
             return True
         if elapsed >= timeout:

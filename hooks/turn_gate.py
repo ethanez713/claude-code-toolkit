@@ -264,6 +264,8 @@ def watch() -> int:
             return 0
         if state["holder"]:
             blocked_since = None
+            # A frozen tab cannot notice that its own background job has finished.
+            orch("wake", state["holder"])
             status = session_status(state["holder"])
             quiet_since = None if status in {"busy", "shell", "limit"} else quiet_since or now
             if quiet_since and now - quiet_since > STALLED_SECONDS:

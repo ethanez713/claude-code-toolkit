@@ -98,6 +98,7 @@ that saw the id.
 | `orch open <ref or project>` | Focus the project's live tmux window, else open a new one continuing its latest session |
 | `orch route <ref or project> [--json]` | The facts and recommended action below |
 | `orch deliver <project> "<text>" [--reset none\|clear\|compact] [--dry-run]` | Type the text into the live session, or start a new one |
+| `orch wake <project>` | Unfreeze the live session if a power saver froze it |
 | `orch sweep [--json]` / `orch sweep --ack <session prefix>` | List or dismiss unreviewed session endings |
 
 ## Sweep
