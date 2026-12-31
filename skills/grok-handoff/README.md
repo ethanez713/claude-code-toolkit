@@ -4,7 +4,7 @@ MCP server that hands implementation and reviews to Grok, whose weekly credit is
 
 Credit lockout: a 100% reading or a credit error writes `grok_out` (state dir) with the period's reset time; `quota.grok_read` returns 100% without a billing read until then.
 
-Layout: `server/` (protocol, jobs, quota, events, rules, doctor, sandbox profile), `scripts/report.py` (the measurement report; `scripts/prices.json` feeds it), `tests/`.
+Layout: `server/` (protocol, jobs, quota, events, rules, doctor, sandbox profile), `scripts/report.py` (CLI for the measurement report; sibling `scripts/report_*.py` modules hold the join, baseline, aggregate, and render steps; `scripts/prices.json` feeds it), `tests/`.
 
 Tests: `python3 -m unittest discover -s tests -t .`
 Doctor: `python3 server/doctor.py` (`--dry-run`, `--install`, `--quota`); rerun it after a Grok update. A job refreshes the installed sandbox profile itself when a private path is not yet in its deny list, and refuses to start when it cannot.
