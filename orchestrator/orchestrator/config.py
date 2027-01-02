@@ -31,6 +31,8 @@ class Config:
     parked: tuple[str, ...] = ()
     aliases: dict[str, Path] = field(default_factory=dict)
     no_git_check: tuple[str, ...] = ()
+    board_repo: str = ""
+    board_project: int = 0
     runnable_days: int = 14
     sweep_days: int = 30
     count_ttl_seconds: int = 300
@@ -49,6 +51,7 @@ class Config:
     today: Callable[[], date] = date.today
     now: Callable[[], datetime] = datetime.now
     git_timeout: float = 5.0
+    gh_runner: Callable[[str, dict, str], dict] | None = None
     tmux_runner: Callable[..., object] | None = None
     sleeper: Callable[[float], None] | None = None
 
@@ -88,6 +91,8 @@ def load_config(repo: Path | None = None) -> Config:
         parked=tuple(str(item) for item in data.get("parked") or ()),
         aliases=aliases,
         no_git_check=tuple(str(item) for item in data.get("no_git_check") or ()),
+        board_repo=str(data.get("board_repo", "")),
+        board_project=int(data.get("board_project", 0)),
         runnable_days=int(data.get("runnable_days", 14)),
         sweep_days=int(data.get("sweep_days", 30)),
         count_ttl_seconds=int(data.get("count_ttl_seconds", 300)),

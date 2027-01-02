@@ -1,6 +1,8 @@
 root = "~"
 exclude = ["_archive", "downloads", "tools"]
 no_git_check = ["dotfiles", ".claude"]
+board_repo = ""  # a PRIVATE repo, "owner/name"
+board_project = 0  # the number of a private Project
 runnable_days = 14
 sweep_days = 30
 count_ttl_seconds = 300

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -14,7 +13,6 @@ from orchestrator.projects import Project
 
 PHRASES = ("needs you", "your call", "your check", "want me to", "let me know")
 TAIL = 600
-QUESTION_LINE = re.compile(r"^[ \t]*- \[\?\]")
 
 
 @dataclass
@@ -146,24 +144,10 @@ def _latest_transcript(directory: Path) -> Path | None:
         return None
 
 
-def _worklog_question_after(worklogs: list[Path], ended: datetime) -> bool:
-    for path in worklogs:
-        try:
-            modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if modified <= ended:
-            continue
-        if any(QUESTION_LINE.match(line) for line in text.splitlines()):
-            return True
-    return False
-
-
 def candidates_for(
     config: Config,
     projects: list[Project],
-    worklogs_by_project: dict[Path, list[Path]],
+    last_ask: dict[str, datetime],
     acked: set[str],
 ) -> list[Ending]:
     today = config.today()
@@ -194,7 +178,8 @@ def candidates_for(
         age = (today - ended.astimezone().date()).days
         if age > config.sweep_days:
             continue
-        if _worklog_question_after(worklogs_by_project.get(project.path, []), ended):
+        asked = last_ask.get(project.name)
+        if asked is not None and asked > ended:
             continue
         found.append(Ending(
             project=project.name,

@@ -417,7 +417,7 @@ class RouteTest(TempCase):
         self.assertEqual(report.session["status"], "idle")
         self.assertEqual(report.action, "send")
 
-    def test_given_a_number_or_an_id_when_routed_then_that_items_project_is_used(self):
+    def test_given_a_name_or_an_id_when_routed_then_that_items_project_is_used(self):
         self.project("alpha")
         beta = self.project("beta")
         (self.worklogs / "alpha.md").write_text(
@@ -431,13 +431,13 @@ class RouteTest(TempCase):
         scan(cfg)
         before_status = cfg.status_path.read_bytes()
         before_state = (cfg.state_dir / "board.json").read_bytes()
-        by_number = route(cfg, "2")
+        by_name = route(cfg, "beta")
         by_id = route(cfg, marker_id("beta", "Beta ask"))
-        self.assertEqual(by_number.project, "beta")
-        self.assertEqual(by_number.session["pid"], 9)
+        self.assertEqual(by_name.project, "beta")
+        self.assertEqual(by_name.session["pid"], 9)
         self.assertEqual(by_id.project, "beta")
         self.assertEqual(by_id.session["pid"], 9)
-        self.assertEqual(route(cfg, "1").action, "new")
+        self.assertEqual(route(cfg, marker_id("alpha", "Alpha ask")).action, "new")
         self.assertEqual(cfg.status_path.read_bytes(), before_status)
         self.assertEqual((cfg.state_dir / "board.json").read_bytes(), before_state)
 

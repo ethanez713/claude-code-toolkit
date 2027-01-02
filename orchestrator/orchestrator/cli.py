@@ -6,7 +6,19 @@ import argparse
 import json
 import sys
 
-from orchestrator.board import CommandError, acknowledge, add, answer, count_waiting, done, scan, snooze
+from orchestrator.board import (
+    CommandError,
+    acknowledge,
+    add,
+    answer,
+    count_waiting,
+    done,
+    import_worklogs,
+    note,
+    project_view,
+    scan,
+    snooze,
+)
 from orchestrator.config import Config, load_config
 from orchestrator.deliver import deliver, open_target, route, wake
 
@@ -26,6 +38,13 @@ def build_parser() -> argparse.ArgumentParser:
     answer_cmd = sub.add_parser("answer")
     answer_cmd.add_argument("ref")
     answer_cmd.add_argument("text")
+    note_cmd = sub.add_parser("note")
+    note_cmd.add_argument("ref")
+    note_cmd.add_argument("text")
+    project_cmd = sub.add_parser("project")
+    project_cmd.add_argument("name")
+    import_cmd = sub.add_parser("import")
+    import_cmd.add_argument("--dry-run", action="store_true")
     snooze_cmd = sub.add_parser("snooze")
     snooze_cmd.add_argument("ref")
     snooze_cmd.add_argument("when")
@@ -106,6 +125,15 @@ def main(argv: list[str] | None = None, config: Config | None = None) -> int:
             return 0
         if args.cmd == "answer":
             sys.stdout.write(answer(config, args.ref, args.text).text)
+            return 0
+        if args.cmd == "note":
+            sys.stdout.write(note(config, args.ref, args.text).text)
+            return 0
+        if args.cmd == "project":
+            sys.stdout.write(project_view(config, args.name))
+            return 0
+        if args.cmd == "import":
+            sys.stdout.write(import_worklogs(config, dry_run=args.dry_run))
             return 0
         if args.cmd == "snooze":
             sys.stdout.write(snooze(config, args.ref, args.when).text)

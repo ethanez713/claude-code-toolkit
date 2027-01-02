@@ -1,14 +1,11 @@
 import hashlib
-import stat
 
 from orchestrator.markers import (
-    append_line,
     delete_line,
     line_blocked,
     marker_id,
     parse_marker,
     parse_worklog,
-    replace_line,
     runnable_steps,
 )
 from support import TempCase
@@ -127,51 +124,19 @@ class MarkerParseTest(TempCase):
 
 
 class MarkerRewriteTest(TempCase):
-    def test_given_other_lines_when_one_is_replaced_then_the_rest_stay_byte_identical(self):
-        path = self.worklogs / "sample.md"
-        body = b"keep me  \r\n- [?] decide | anywhere | Pick one\nkeep2  \n"
-        path.write_bytes(body)
-        path.chmod(0o640)
-        replaced = replace_line(
-            path,
-            "- [?] decide | anywhere | Pick one",
-            "- [a] decide | anywhere | Pick one | answer: yes",
-        )
-        self.assertTrue(replaced)
-        self.assertEqual(
-            path.read_bytes(),
-            b"keep me  \r\n- [a] decide | anywhere | Pick one | answer: yes\nkeep2  \n",
-        )
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
-
     def test_given_other_lines_when_one_is_deleted_then_the_rest_stay_byte_identical(self):
         path = self.worklogs / "sample.md"
         path.write_bytes(b"keep  \r\n- [?] decide | anywhere | Pick one\nkeep2  \n")
+        path.chmod(0o640)
         self.assertTrue(delete_line(path, "- [?] decide | anywhere | Pick one"))
         self.assertEqual(path.read_bytes(), b"keep  \r\nkeep2  \n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
-    def test_given_missing_line_when_replaced_then_file_is_unchanged(self):
+    def test_given_missing_line_when_deleted_then_file_is_unchanged(self):
         path = self.worklogs / "sample.md"
-        body = b"leave me\n"
-        path.write_bytes(body)
-        self.assertFalse(replace_line(path, "absent", "nope"))
-        self.assertEqual(path.read_bytes(), body)
-
-    def test_given_existing_file_when_line_appended_then_prefix_and_mode_stay(self):
-        path = self.worklogs / "sample.md"
-        path.write_bytes(b"hello  \n")
-        path.chmod(0o640)
-        append_line(path, "- [?] decide | anywhere | Pick one | since: 2026-11-02")
-        data = path.read_bytes()
-        self.assertTrue(data.startswith(b"hello  \n"))
-        self.assertTrue(data.endswith(b"- [?] decide | anywhere | Pick one | since: 2026-11-02\n"))
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
-
-    def test_given_new_file_when_line_appended_then_mode_is_private(self):
-        path = self.worklogs / "fresh" / "sample.md"
-        append_line(path, "- [?] decide | anywhere | Pick one")
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertTrue(path.read_text(encoding="utf-8").endswith("\n"))
+        path.write_bytes(b"leave me\n")
+        self.assertFalse(delete_line(path, "absent"))
+        self.assertEqual(path.read_bytes(), b"leave me\n")
 
 
 if __name__ == "__main__":

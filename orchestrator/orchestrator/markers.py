@@ -1,4 +1,4 @@
-"""Parse and rewrite worklog marker lines. Other lines stay byte-identical."""
+"""Parse worklog steps and leftover marker lines, and delete a line without touching the others."""
 
 from __future__ import annotations
 
@@ -24,9 +24,6 @@ def line_blocked(line: str) -> bool:
 
 LETTER_RANGE = re.compile(r"^([A-Za-z])-([A-Za-z])$")
 NUMBER_RANGE = re.compile(r"^(\d+)-(\d+)$")
-
-FIELD_ORDER = ("unblocks", "gate", "since", "answer", "answered")
-
 
 def marker_id(project: str, text: str) -> str:
     digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:4]
@@ -75,10 +72,6 @@ class ParsedWorklog:
     steps: list[Step] = field(default_factory=list)
     backlog: int = 0
 
-    @property
-    def has_question(self) -> bool:
-        return any(marker.mark == "?" for marker in self.markers)
-
 
 def parse_marker(line: str, line_no: int = 0) -> Marker | None:
     stripped = line[:-1] if line.endswith("\n") else line
@@ -123,21 +116,6 @@ def parse_marker(line: str, line_no: int = 0) -> Marker | None:
         line=stripped,
         line_no=line_no,
     )
-
-
-def format_marker(marker: Marker) -> str:
-    parts = [marker.kind, marker.where, marker.text]
-    seen: set[str] = set()
-    ordered = list(marker.field_order)
-    for name in FIELD_ORDER:
-        if name in marker.fields and name not in ordered:
-            ordered.append(name)
-    for name in ordered:
-        if name in seen or name not in marker.fields:
-            continue
-        parts.append(f"{name}: {marker.fields[name]}")
-        seen.add(name)
-    return f"{marker.indent}- [{marker.mark}] " + " | ".join(parts)
 
 
 def step_id_of(body: str) -> str:
@@ -313,24 +291,6 @@ def _line_text(raw: bytes) -> str:
     return text
 
 
-def replace_line(path: Path, old_line: str, new_line: str) -> bool:
-    data = read_bytes(path)
-    if data is None:
-        return False
-    lines = split_keep(data)
-    found = None
-    for index, raw in enumerate(lines):
-        if _line_text(raw) == old_line:
-            found = index
-            break
-    if found is None:
-        return False
-    ending = _line_ending(lines[found]) or b"\n"
-    lines[found] = new_line.encode("utf-8") + ending
-    atomic_write(path, b"".join(lines))
-    return True
-
-
 def delete_line(path: Path, old_line: str) -> bool:
     data = read_bytes(path)
     if data is None:
@@ -347,20 +307,6 @@ def delete_line(path: Path, old_line: str) -> bool:
         return False
     atomic_write(path, b"".join(kept))
     return True
-
-
-def append_line(path: Path, line: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = read_bytes(path)
-    if existing is None:
-        existing = b""
-    prefix = b""
-    if existing and not existing.endswith(b"\n"):
-        prefix = b"\n"
-    payload = existing + prefix + line.encode("utf-8")
-    if not payload.endswith(b"\n"):
-        payload += b"\n"
-    atomic_write(path, payload)
 
 
 def read_text(path: Path) -> str | None:

@@ -1,10 +1,11 @@
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 
 from orchestrator.board import acknowledge, scan
 from orchestrator.sweep import candidates_for
 from orchestrator.projects import discover_projects
+from fake_github import FakeGitHub
 from support import TempCase, local_noon
 
 
@@ -161,32 +162,18 @@ class SweepTest(TempCase):
         result = scan(self.config())
         return [item["session"] for item in result.items if item["source"] == "sweep"]
 
-    def test_given_newer_question_worklog_when_swept_then_it_is_dropped(self):
+    def _sweep_with_issue_at(self, when):
         ended = local_noon(date(2026, 11, 1))
         self.write_jsonl("sess", [self.assistant("Are you ready?", timestamp=ended.isoformat())])
-        worklog = self.worklogs / "sample.md"
-        worklog.write_text("- [?] decide | anywhere | Noted\n", encoding="utf-8")
-        later = (ended + timedelta(hours=2)).timestamp()
-        os.utime(worklog, (later, later))
-        self.assertEqual(self._sweep_sessions(), [])
+        github = FakeGitHub()
+        github.issue("sample", "decide", "Noted", updated=(ended + when).astimezone(timezone.utc).isoformat())
+        return [item["session"] for item in scan(github.configure(self.config())).items if item["source"] == "sweep"]
 
-    def test_given_older_question_worklog_when_swept_then_it_is_kept(self):
-        ended = local_noon(date(2026, 11, 1))
-        self.write_jsonl("sess", [self.assistant("Are you ready?", timestamp=ended.isoformat())])
-        worklog = self.worklogs / "sample.md"
-        worklog.write_text("- [?] decide | anywhere | Noted\n", encoding="utf-8")
-        earlier = (ended - timedelta(days=2)).timestamp()
-        os.utime(worklog, (earlier, earlier))
-        self.assertEqual(self._sweep_sessions(), ["sess"])
+    def test_given_an_issue_touched_after_the_ending_when_swept_then_it_is_dropped(self):
+        self.assertEqual(self._sweep_with_issue_at(timedelta(hours=2)), [])
 
-    def test_given_newer_worklog_without_a_question_when_swept_then_it_is_kept(self):
-        ended = local_noon(date(2026, 11, 1))
-        self.write_jsonl("sess", [self.assistant("Are you ready?", timestamp=ended.isoformat())])
-        worklog = self.worklogs / "sample.md"
-        worklog.write_text("# notes\n- [x] A. done\n", encoding="utf-8")
-        later = (ended + timedelta(hours=2)).timestamp()
-        os.utime(worklog, (later, later))
-        self.assertEqual(self._sweep_sessions(), ["sess"])
+    def test_given_an_issue_older_than_the_ending_when_swept_then_it_is_kept(self):
+        self.assertEqual(self._sweep_with_issue_at(timedelta(days=-2)), ["sess"])
 
     def test_given_full_ack_when_another_session_shares_a_prefix_then_only_the_match_drops(self):
         self.write_jsonl("abcdef12", [self.assistant("Are you ready?")])
