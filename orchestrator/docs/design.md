@@ -146,6 +146,23 @@ more, since the command popup can eat the first. Text is collapsed to one line a
 sending, by pid because `/clear` changes the session id: up to 30 s for clear, 600 s for compact.
 Success is the session reaching busy within 15 s; otherwise it reports failure and sends nothing more.
 
+## The Orca panel
+
+`orca-plugin/` is where the user answers items without a session: a sidebar panel and a status bar count. Its
+worker runs on the Orca host, which is Windows here, and makes one `orch api` call per action through `wsl.exe`.
+
+- **Grouped by what answering takes**: from here, only you know, phone, computer, next real use; quickest first.
+  The same items can be grouped by project.
+- **One press for the expected answer, words for anything else.** Typed words go along with the button pressed.
+  A reported problem needs words, because "it failed" alone gives an agent nothing to act on.
+- **An answered item stays where it was, with Undo,** until the board reloads, so a run of answers never
+  scrolls out from under the user.
+- **Asking back is an answer too.** It goes to the project's next session, which replies with `orch note`.
+- **The background refresh never starts WSL.** Only opening the panel or pressing a button may.
+
+Test with `orca plugin test` and `orca plugin check` in that folder. Orca keeps its own copy of an installed
+plugin, so a change reaches the app only by installing the folder again, which asks for approval.
+
 ## Configuration
 
 `orch.toml`, gitignored, else the committed `orch.example.toml`: `root` (project parent), `exclude` (directories that are not projects),

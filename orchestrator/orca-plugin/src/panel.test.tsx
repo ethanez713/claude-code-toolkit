@@ -1,0 +1,91 @@
+import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { item, sample } from './fixtures'
+import * as panel from './panel'
+import type { Action, Item } from './protocol'
+
+let view: TestPanel | undefined
+afterEach(() => view?.unmount())
+
+async function open(act: (action: Action) => Item, items = sample.items) {
+  const sent: Action[] = []
+  const host = mockHost({
+    requests: {
+      'board.get': () => ({ items, waiting: items.length }),
+      'item.act': (action) => {
+        sent.push(action)
+        return act(action)
+      }
+    }
+  })
+  view = await mount(panel, { host })
+  return { view, sent }
+}
+
+const answered = (ref: string) => item({ ref, state: 'answered' })
+
+test('one press sends the recommended answer, and Undo takes it back', async () => {
+  const { view, sent } = await open((action) =>
+    action.op === 'answer' ? answered(action.ref) : sample.items[0]
+  )
+  await view.press({ text: 'Yes (recommended)' })
+  assert.deepEqual(sent, [{ op: 'answer', ref: '#4', text: 'Yes' }])
+  assert.equal(view.find({ text: 'Yes (recommended)' }), null)
+  await view.press({ text: 'Undo' })
+  assert.deepEqual(sent[1], { op: 'retract', ref: '#4' })
+  assert.ok(view.find({ text: 'Yes (recommended)' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+})
+
+test('typed words go with Enter, or along with the button pressed', async () => {
+  const { view, sent } = await open((action) => answered(action.ref))
+  await view.type({ label: 'Answer #4' }, 'only after the demo', { submit: true })
+  await view.type({ label: 'Answer #8' }, 'used a security key')
+  await view.press({ text: 'Done' })
+  assert.deepEqual(
+    sent.map((action) => action.text),
+    ['only after the demo', 'Done: used a security key']
+  )
+})
+
+test('a problem needs words before it is sent', async () => {
+  const check = item({ ref: '#6', kind: 'check', group: 'phone' })
+  const { view, sent } = await open((action) => answered(action.ref), [check])
+  await view.press({ text: 'Problem' })
+  assert.equal(sent.length, 0)
+  assert.ok(view.find({ text: 'Type what went wrong first.' }))
+  await view.type({ label: 'Answer #6' }, 'step 2 froze')
+  await view.press({ text: 'Problem' })
+  assert.equal(sent[0].text, 'Problem: step 2 froze')
+})
+
+test('a gate that becomes an item on answering is undone under its new ref', async () => {
+  const gate = sample.items.filter((row) => row.source === 'gate')
+  const { view, sent } = await open(() => answered('#90'), gate)
+  await view.press({ text: 'Pass' })
+  await view.press({ text: 'Undo' })
+  assert.deepEqual(
+    sent.map((action) => [action.op, action.ref]),
+    [['answer', 'notes_app#G7'], ['retract', '#90']]
+  )
+})
+
+test('a failed send keeps the typed answer', async () => {
+  const { view } = await open(() => {
+    throw new Error('no open item #4')
+  })
+  await view.type({ label: 'Answer #4' }, 'keep me', { submit: true })
+  assert.equal(view.valueOf({ label: 'Answer #4' }), 'keep me')
+  assert.ok(view.find({ text: /no open item/ }))
+})
+
+test('all recommendations go only after the list is confirmed', async () => {
+  const { view, sent } = await open((action) => answered(action.ref))
+  await view.press({ text: 'Take all 2 recommendations' })
+  assert.equal(sent.length, 0)
+  await view.press({ text: 'Send all' })
+  assert.deepEqual(
+    sent.map((action) => [action.ref, action.text]),
+    [['#4', 'Yes'], ['#5', 'Seal at unlock']]
+  )
+})

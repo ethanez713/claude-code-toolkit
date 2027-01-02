@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 2,
+  "id": "orch-board",
+  "name": "Orch board",
+  "version": "0.1.0",
+  "description": "Everything waiting on you across projects, grouped by what it takes to answer, with an answer box on each item.",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      { "id": "board", "title": "Orch", "icon": "flag", "entry": "src/panel.tsx", "ui": "components" }
+    ],
+    "statusBarItems": [
+      { "id": "waiting", "icon": "flag", "text": "orch", "tooltip": "Items waiting on you. Open the Orch panel to answer them." }
+    ]
+  },
+  "capabilities": []
+}
