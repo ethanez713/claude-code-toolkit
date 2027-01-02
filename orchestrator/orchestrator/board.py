@@ -212,10 +212,10 @@ def _collect(config: Config, state: dict) -> tuple[list[dict], int, Footer]:
     stored = store.open_items(config)
     items = [
         _stored_item(row, today) for row in stored
-        if row.kind != BACKLOG and (row.answer or not row.snoozed(today))
+        if row.answer or not (row.kind == BACKLOG or row.snoozed(today))
     ]
     snoozed = sum(1 for row in stored if row.column(today) == "Snoozed")
-    backlog = sum(1 for row in stored if row.kind == BACKLOG)
+    backlog = sum(1 for row in stored if row.column(today) == "Backlog")
     asked_gates = {(row.project, row.gate) for row in stored if row.gate}
     last_ask: dict[str, datetime] = {}
     for row in stored:

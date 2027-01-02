@@ -75,6 +75,7 @@ class BoardTest(StoreCase):
         result = scan(self.cfg)
         self.assertEqual((result.items, result.backlog, result.waiting), ([], 1, 0))
         self.assertIn("Old bug", project_view(self.cfg, "sample"))
+        self.assertEqual(self.sections(answer(self.cfg, "1", "fix it")), {"#1": "Answered, awaiting pick-up"})
 
     def test_given_a_plan_gate_when_answered_then_one_item_replaces_the_row(self):
         readme = self.plan()

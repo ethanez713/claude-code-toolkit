@@ -77,10 +77,10 @@ class Item:
             return False
 
     def column(self, today: date) -> str:
-        if self.kind == BACKLOG:
-            return "Backlog"
         if self.answer:
             return "Answered"
+        if self.kind == BACKLOG:
+            return "Backlog"
         if self.snoozed(today):
             return "Snoozed"
         return KIND_COLUMN.get(self.kind, "Decide")
