@@ -1,59 +1,58 @@
 # Orchestrator design
 
 One place that says what is waiting on the user, across every project and session, including
-sessions that have closed. The user visits this directory or talks to its Claude session over
-Remote Control.
+sessions that have closed. Readable and answerable from a phone.
 
 ## Principles
 
-- **Derive, don't duplicate.** Waiting state lives in the projects (worklog lines, plan index
-  rows). The board is generated from them and holds no second copy, so editing a project is the
-  only way to change what the board says. The only stored state here is what no project can own:
-  snooze dates, first-seen dates, reviewed session endings.
+- **One copy of each fact.** What waits on the user lives only as an issue in `board_repo`. What a
+  project already states (git, plan gates, runnable steps, live sessions) is computed on each scan and
+  never filed as an issue, because the copy would go stale.
+- **Private or nothing.** An issue is as visible as its repo, so every write first confirms the repo and
+  the Project are private. Text with a private network address or a key is refused. `STATUS.md` and
+  `state/` stay gitignored.
 - **No LLM in the scanner.** It is deterministic and stdlib-only, cheap enough to run from a tmux
   status line. Judgement lives in the `orchestrator` skill.
-- **Nothing leaves the machine.** Generated output and stored state are gitignored because item
-  text can quote private project data.
-- **Answering and acting are separate.** Answering only writes to the project's worklog. Starting
+- **Answering and acting are separate.** Answering only writes to the issue. Starting
   an agent is a distinct step the user approves.
 
-## Worklog markers
+## Items
 
-Worklogs are `~/.claude/worklog/<project-dir-name>.md`. Two line states carry the contract:
+Labels `project:<directory name>` and `kind:<kind>` classify an issue. Its body is the text plus a trailing
+`<!-- orch {…} -->` comment holding `where`, `since`, `gate`, `unblocks` and `snoozed_until`.
 
-```
-- [?] <kind> | <where> | <text> | unblocks: <x> | gate: <id> | since: YYYY-MM-DD
-- [a] <kind> | <where> | <text> | answer: <text> | answered: YYYY-MM-DD
-```
-
-Only `kind`, `where` and `text` are required; fields after them are `name: value` and any order.
-Text containing ` | ` is not supported: the separator is reserved. A malformed `[?]` line still
-appears on the board, with kind `?`, so a mistake is visible and never silently dropped.
-
-| Kind | Meaning | Reminder that fits |
+| Kind | Meaning | Column |
 |---|---|---|
-| `decide` | A choice answerable in chat | Any time, any device |
-| `check` | A short test the user performs now | When the named device is at hand |
-| `event` | Can only happen during real use (next shop, next cook) | When that use happens |
-| `soak` | Runs in the background over days, then gets judged | A start, then a follow-up |
-| `desk` | Admin at the computer (push, revoke, restart) | At the computer |
+| `decide` | A choice answerable in chat | Decide |
+| `check` | A short test the user performs now | Check |
+| `event` | Can only happen during real use (next shop, next cook) | Next real use |
+| `soak` | Runs in the background over days, then gets judged | Over days |
+| `desk` | Admin at the computer (push, revoke, restart) | Desk |
+| `backlog` | A known flaw nobody is waiting on; counted, not listed | Backlog |
 
 `where` is `anywhere`, `phone`, `desk`, or a device name.
 
-An item's id is `<project>#<4 hex of sha1(text)>`, stable when the line turns from `[?]` to `[a]`.
-An agent that picks up an `[a]` line applies the answer, then deletes the line.
+**A comment is the user's answer** unless it carries the `orch note` marker, since agents and the user share
+one GitHub account. A note puts the item back to waiting. Closing the issue means it is finished.
+
+The Project's Status field needs the six columns above plus Answered, Snoozed and Done. Columns follow from
+labels, comments and dates, and a scan corrects a card that disagrees, so dragging a card does nothing except
+to Done, which GitHub's own workflow turns into closing the issue. The Project's "Item added" workflow must be
+deleted, because it resets the column of a new card.
+
+When GitHub can't be reached the board shows the last copy and says so; writes fail.
 
 ## Sources the board reads
 
-1. **Worklog markers**, per above.
+1. **Issues**, per above. Also leftover `- [?]` and `- [a]` worklog lines, which `orch import` moves to
+   issues, along with open steps under a heading containing `findings` or `reported, not fixed`.
 2. **Plan index gates.** `docs/plans/README.md` table rows whose last cell (status) names an open
    gate: `GATE <id>` or `GATE-<id>`, unless the word after the id is `passed` or `accepted` or the
    cell starts with `DONE` or `CLOSED`, since a finished row may name a later gate. A bare `GATE:`
    is an open gate with id `row-<#>`. Kind
    `check`, where `phone`, text from the row's phase and outcome cells, id `<project>#<gate id>`.
-   A worklog line with `gate: <id>` replaces the row, which is how a gate gets a richer kind or
-   text. Answering a gate row appends an `[a]` line carrying `gate: <id>`, and the row stays on the
-   board under Answered until the plan index changes. Marking a gate passed is the picking-up
+   An issue with that gate replaces the row, which is how a gate gets a richer kind or
+   text. Answering a gate row files such an issue. Marking a gate passed is the picking-up
    agent's job, on the user's report.
 3. **Git state** of each project: uncommitted files or unpushed commits become derived `desk` items
    (`<project>#git-dirty`, `<project>#git-ahead`), unless a session in that project is busy.
@@ -81,20 +80,22 @@ Right now (a live session with `status: waiting`) · Decide · Check · Next rea
 · Answered, awaiting pick-up · Runnable · Running · Session endings to review. Footer: snoozed count,
 backlog count, orphan worklogs.
 
-Waiting and answered items carry a number, oldest first within a section. Numbers are valid until
-the next scan (`orch count` is not one) and every command accepts a number or an id. Age is from `since:`, else the first scan
-that saw the id.
+Issues are named by their number, which never changes; computed items by an id such as `<project>#git-dirty`.
+Age is from `since`, else the first scan that saw the id.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
 | `orch` / `orch scan` | Board, as above |
-| `orch count` | `⚑ N orch`, the number of waiting items, empty when none; recounts only if the last count is over `count_ttl_seconds` old, without touching the board or its numbers; never fails loudly, it runs in the tmux status line |
-| `orch add <project> <kind> <where> "<text>" [--unblocks X] [--gate G]` | Append a `[?]` line with today as `since:`, creating the worklog if absent |
-| `orch answer <ref> "<text>"` | Turn the line into `[a]`, or append one for a gate row; a derived git item is refused |
+| `orch count` | `⚑ N orch`, the number of waiting items, empty when none; recounts only if the last count is over `count_ttl_seconds` old; never fails loudly, it runs in the tmux status line |
+| `orch add <project> <kind> <where> "<text>" [--unblocks X] [--gate G]` | File an item |
+| `orch answer <ref> "<text>"` | Record the user's words as a comment |
+| `orch note <ref> "<text>"` | Record an agent's words |
+| `orch project <name>` | Everything open for one project, answers first; what an agent reads on starting |
+| `orch import [--dry-run]` | Move leftover worklog lines to issues |
 | `orch snooze <ref> <YYYY-MM-DD or Nd>` | Hide the item until that date |
-| `orch done <ref>` | Delete a `[?]` or `[a]` line that no longer applies; refused for gates and git items |
+| `orch done <ref>` | Close an item that is finished or no longer applies |
 | `orch open <ref or project>` | Focus the project's live tmux window, else open a new one continuing its latest session |
 | `orch route <ref or project> [--json]` | The facts and recommended action below |
 | `orch deliver <project> "<text>" [--reset none\|clear\|compact] [--dry-run]` | Type the text into the live session, or start a new one |
@@ -107,11 +108,14 @@ Asks that reach only the chat are caught after the fact. A project's latest top-
 candidate when its last assistant text, in the final 600 characters, has a `?` or a phrase asking for
 the user (`needs you`, `your call`, `your check`, `want me to`, `let me know`), and no user message
 follows it. It is dropped when acknowledged, when older than `sweep_days`, when it belongs to this
-project, or when the project's worklog has a `[?]` line and changed after the session ended. A regex
+project, or when one of the project's issues changed after the session ended. A regex
 both over- and under-matches, so a candidate is only a prompt for the skill to read the ending and
 either `orch add` an item or `orch sweep --ack` it.
 
-## Routing an answer back
+## Delivery through tmux
+
+`route`, `deliver`, `wake` and `open` serve `turn watch` (`hooks/turn_gate.py`) and nothing else here.
+Answers reach a project through `orch project`, or a T3 thread the user agreed to start.
 
 Route prefers a live session, because it may hold context a fresh one would rebuild. Among several,
 idle beats busy, then most recently updated. The recommendation:
@@ -145,7 +149,7 @@ Success is the session reaching busy within 15 s; otherwise it reports failure a
 ## Configuration
 
 `orch.toml`, gitignored, else the committed `orch.example.toml`: `root` (project parent), `exclude` (directories that are not projects),
-`parked` (projects whose items stay off the board while nobody works on them; the footer names them), `aliases`
+`board_repo` (`owner/name`) and `board_project` (its number), `parked` (projects whose items stay off the board while nobody works on them; the footer names them), `aliases`
 (worklog stem to directory), `no_git_check` (projects whose git state is noise), `runnable_days`,
 `sweep_days`, `count_ttl_seconds`, `reset_context_pct`, `wrapper` (autoresume launcher),
 `tmux_session`, `default_socket`.

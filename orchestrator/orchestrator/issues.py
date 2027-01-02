@@ -21,7 +21,8 @@ KIND_COLUMN = {
 BACKLOG = "backlog"
 KINDS = (*KIND_COLUMN, BACKLOG)
 TITLE_LENGTH = 80
-SYNC_BATCH = 40
+# GitHub rejects about 40 card additions in one request as over its resource limit.
+SYNC_BATCH = 10
 
 NOTE_MARK = "<!-- orch note -->"
 META_RE = re.compile(r"\n*<!-- orch (\{.*\}) -->\s*$", re.DOTALL)
