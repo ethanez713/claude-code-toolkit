@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -13,6 +14,7 @@ from orchestrator.projects import Project
 
 PHRASES = ("needs you", "your call", "your check", "want me to", "let me know")
 TAIL = 600
+TAIL_BYTES = 256 * 1024
 
 
 @dataclass
@@ -68,48 +70,56 @@ def _skipped(row: dict) -> bool:
     return bool(row.get("isSidechain") or row.get("isMeta"))
 
 
-def read_ending(path: Path) -> tuple[datetime | None, str, str] | None:
-    """Return (ended, reason, snippet) when the latest assistant ask is unanswered."""
-    try:
-        handle = path.open(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
+def _tail_lines(path: Path, size: int) -> tuple[list[bytes], bool]:
+    """The whole lines in the file's last `size` bytes, and whether that is the entire file."""
+    with path.open("rb") as handle:
+        start = max(0, handle.seek(0, os.SEEK_END) - size)
+        handle.seek(start)
+        lines = handle.read().split(b"\n")
+    return (lines if start == 0 else lines[1:]), start == 0
+
+
+def _last_exchange(lines: list[bytes]) -> tuple[str | None, datetime | None, bool, datetime | None]:
     last_assistant = None
     last_assistant_at = None
     user_after = False
     ended = None
-    try:
-        for raw in handle:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                row = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(row, dict):
-                continue
-            stamp = row.get("timestamp")
-            if isinstance(stamp, str):
-                parsed = _parse_dt(stamp)
-                if parsed is not None:
-                    ended = parsed
-            if _skipped(row):
-                continue
-            kind = row.get("type")
-            if kind == "assistant":
-                text = _row_text(row)
-                if text:
-                    last_assistant = text
-                    last_assistant_at = ended
-                    user_after = False
-            elif kind == "user" and _row_text(row):
-                if last_assistant is not None:
-                    user_after = True
-    except OSError:
-        return None
-    finally:
-        handle.close()
+    for raw in lines:
+        try:
+            row = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        stamp = row.get("timestamp")
+        if isinstance(stamp, str):
+            ended = _parse_dt(stamp) or ended
+        if _skipped(row):
+            continue
+        kind = row.get("type")
+        if kind == "assistant":
+            text = _row_text(row)
+            if text:
+                last_assistant = text
+                last_assistant_at = ended
+                user_after = False
+        elif kind == "user" and _row_text(row) and last_assistant is not None:
+            user_after = True
+    return last_assistant, last_assistant_at, user_after, ended
+
+
+def read_ending(path: Path) -> tuple[datetime | None, str, str] | None:
+    """Return (ended, reason, snippet) when the latest assistant ask is unanswered."""
+    size = TAIL_BYTES
+    while True:
+        try:
+            lines, whole = _tail_lines(path, size)
+        except OSError:
+            return None
+        last_assistant, last_assistant_at, user_after, ended = _last_exchange(lines)
+        if last_assistant or whole:
+            break
+        size *= 8
     if not last_assistant or user_after:
         return None
     tail = last_assistant[-TAIL:]
