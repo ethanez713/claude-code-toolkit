@@ -20,8 +20,7 @@ const ELSEWHERE: [Item['state'], string][] = [
   ['session', 'Live sessions'],
   ['other', 'Session endings to review']
 ]
-const HEADLINE = /^.{12,130}?[.?:](?=\s)/
-const HEADLINE_MAX = 110
+const PREVIEW_MAX = 700
 const UNKNOWN_MINUTES = 999
 
 export const LATER = [
@@ -74,16 +73,16 @@ export function elsewhere(items: Item[]): Section[] {
   })).filter((section) => section.items.length > 0)
 }
 
-export function minutesOf(items: Item[]): number {
-  return items.reduce((total, item) => total + (item.minutes ?? 0), 0)
+/** The whole text, or for the rare very long item its first sentences or steps. */
+export function preview(body: string): { text: string; cut: boolean } {
+  if (body.length <= PREVIEW_MAX) return { text: body, cut: false }
+  const end = body.lastIndexOf('. ', PREVIEW_MAX)
+  return { text: body.slice(0, end > 0 ? end + 1 : body.lastIndexOf(' ', PREVIEW_MAX)), cut: true }
 }
 
-export function headline(body: string): { title: string; rest: string } {
-  const sentence = HEADLINE.exec(body)?.[0]
-  if (sentence) return { title: sentence, rest: body.slice(sentence.length).trim() }
-  if (body.length <= HEADLINE_MAX + 20) return { title: body, rest: '' }
-  const cut = body.lastIndexOf(' ', HEADLINE_MAX)
-  return { title: `${body.slice(0, cut)}…`, rest: `…${body.slice(cut)}` }
+export function summaryOf(section: Section): string {
+  const minutes = section.items.reduce((total, item) => total + (item.minutes ?? 0), 0)
+  return `${section.title} (${section.items.length}${minutes > 0 ? `, ${minutes} min` : ''})`
 }
 
 /** Numbered steps sit in one run of text on the board; give each its own line. */

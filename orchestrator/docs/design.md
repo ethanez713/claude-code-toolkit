@@ -153,6 +153,9 @@ worker runs on the Orca host, which is Windows here, and makes one `orch api` ca
 
 - **Grouped by what answering takes**: from here, only you know, phone, computer, next real use; quickest first.
   The same items can be grouped by project.
+- **The screen belongs to the text.** An item shows its full wording, cut only past `PREVIEW_MAX` and then at the
+  end of a sentence. Its controls appear when it is selected, one item at a time, and sending an answer selects
+  the next one.
 - **One press for the expected answer, words for anything else.** Typed words go along with the button pressed.
   A reported problem needs words, because "it failed" alone gives an agent nothing to act on.
 - **An answered item stays where it was, with Undo,** until the board reloads, so a run of answers never

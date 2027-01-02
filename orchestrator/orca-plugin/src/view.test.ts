@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { item, sample } from './fixtures'
-import { asMarkdown, byEffort, byProject, headline, matches, repliesFor } from './view'
+import { asMarkdown, byEffort, byProject, matches, preview, repliesFor, summaryOf } from './view'
 
 const waiting = sample.items.filter((row) => row.state === 'waiting')
 
@@ -17,11 +17,18 @@ test('project groups hold every item, biggest project first', () => {
   assert.equal(sections.flatMap((section) => section.items).length, waiting.length)
 })
 
-test('a long item loses no words between its headline and the rest', () => {
-  for (const body of [...sample.items.map((row) => row.body), 'word '.repeat(60).trim()]) {
-    const { title, rest } = headline(body)
-    assert.equal(`${title} ${rest}`.replaceAll('…', '').replace(/\s+/g, ' ').trim(), body)
-  }
+test('an item shows in full unless it is very long, and then it ends with a sentence', () => {
+  const usual = 'Open the map. '.repeat(40).trim()
+  assert.deepEqual(preview(usual), { text: usual, cut: false })
+  const long = preview('Open the map and pinch it. '.repeat(60))
+  assert.equal(long.cut, true)
+  assert.match(long.text, /pinch it\.$/)
+  assert.equal(long.text.includes('…'), false)
+})
+
+test('a section says how many items it holds and how long they take', () => {
+  assert.equal(summaryOf(byEffort(waiting)[1]), 'On your phone (2, 47 min)')
+  assert.equal(summaryOf(byEffort(waiting)[3]), 'When it next happens (1)')
 })
 
 test('numbered steps get their own lines', () => {

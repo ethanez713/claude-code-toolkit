@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orch-board",
   "name": "Orch board",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Everything waiting on you across projects, grouped by what it takes to answer, with an answer box on each item and a button to start Claude on your answers.",
   "license": "MIT",
   "engines": { "orca": ">=1.4.248" },

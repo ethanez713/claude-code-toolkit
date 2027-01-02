@@ -21,17 +21,25 @@ async function open(act: (action: Action) => Item, items = sample.items) {
   return { view, sent }
 }
 
+/** Presses the row, as a person does before answering. */
+async function choose(view: TestPanel, text: RegExp) {
+  await view.press({ role: 'button', text })
+}
+
 const answered = (ref: string) => item({ ref, state: 'answered' })
 
 test('one press sends the recommended answer, and Undo takes it back', async () => {
   const { view, sent } = await open((action) =>
     action.op === 'answer' ? answered(action.ref) : sample.items[0]
   )
+  assert.equal(view.find({ text: 'Yes (recommended)' }), null)
+  await choose(view, /welcome screen/)
   await view.press({ text: 'Yes (recommended)' })
   assert.deepEqual(sent, [{ op: 'answer', ref: '#4', text: 'Yes' }])
   assert.equal(view.find({ text: 'Yes (recommended)' }), null)
   await view.press({ text: 'Undo' })
   assert.deepEqual(sent[1], { op: 'retract', ref: '#4' })
+  await choose(view, /welcome screen/)
   assert.ok(view.find({ text: 'Yes (recommended)' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
@@ -39,7 +47,9 @@ test('one press sends the recommended answer, and Undo takes it back', async () 
 
 test('typed words go with Enter, or along with the button pressed', async () => {
   const { view, sent } = await open((action) => answered(action.ref))
+  await choose(view, /welcome screen/)
   await view.type({ label: 'Answer #4' }, 'only after the demo', { submit: true })
+  await choose(view, /passkey/)
   await view.type({ label: 'Answer #8' }, 'used a security key')
   await view.press({ text: 'Done' })
   assert.deepEqual(
@@ -51,6 +61,7 @@ test('typed words go with Enter, or along with the button pressed', async () => 
 test('a problem needs words before it is sent', async () => {
   const check = item({ ref: '#6', kind: 'check', group: 'phone' })
   const { view, sent } = await open((action) => answered(action.ref), [check])
+  await choose(view, /welcome/)
   await view.press({ text: 'Problem' })
   assert.equal(sent.length, 0)
   assert.ok(view.find({ text: 'Type what went wrong first.' }))
@@ -62,6 +73,7 @@ test('a problem needs words before it is sent', async () => {
 test('a gate that becomes an item on answering is undone under its new ref', async () => {
   const gate = sample.items.filter((row) => row.source === 'gate')
   const { view, sent } = await open(() => answered('#90'), gate)
+  await choose(view, /new icon/)
   await view.press({ text: 'Pass' })
   await view.press({ text: 'Undo' })
   assert.deepEqual(
@@ -70,10 +82,19 @@ test('a gate that becomes an item on answering is undone under its new ref', asy
   )
 })
 
+test('answering opens the next item, so a run of answers needs no extra press', async () => {
+  const { view } = await open((action) => answered(action.ref))
+  await choose(view, /welcome screen/)
+  await view.press({ text: 'Yes (recommended)' })
+  assert.ok(view.find({ label: 'Answer #5' }))
+  assert.equal(view.find({ label: 'Answer #4' }), null)
+})
+
 test('a failed send keeps the typed answer', async () => {
   const { view } = await open(() => {
     throw new Error('no open item #4')
   })
+  await choose(view, /welcome screen/)
   await view.type({ label: 'Answer #4' }, 'keep me', { submit: true })
   assert.equal(view.valueOf({ label: 'Answer #4' }), 'keep me')
   assert.ok(view.find({ text: /no open item/ }))
