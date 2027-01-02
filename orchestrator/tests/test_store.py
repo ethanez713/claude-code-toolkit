@@ -11,6 +11,7 @@ from orchestrator.board import (
 )
 from orchestrator.effort import effort_of
 from orchestrator.markers import marker_id
+from orchestrator.sessions import SessionsUnknown
 from support import TempCase
 from test_plans import FIXTURE
 from test_projects import git
@@ -182,6 +183,29 @@ class ApiTest(StoreCase):
         note(self.cfg, "1", "The colour of the icon")
         row = self.api("board")["items"][0]
         self.assertEqual((row["state"], row["asks"], len(row["thread"])), ("waiting", False, 2))
+
+
+class PlaceTest(StoreCase):
+    def test_given_a_session_open_in_the_project_when_placed_then_it_is_named(self):
+        self.project("other")
+        self.cfg.agents_runner = lambda: [
+            {"cwd": str(self.sample / "src"), "name": "Widget fixes", "status": "idle"},
+            {"cwd": str(self.tmp / "projects" / "other"), "name": "Else", "status": "busy"},
+        ]
+        place = self.api("place", project="sample")
+        self.assertEqual((place["path"], place["git"]), (str(self.sample.resolve()), False))
+        self.assertEqual(place["live"], ["Widget fixes (idle)"])
+
+    def test_given_no_folder_or_an_unknown_session_list_when_placed_then_it_is_refused(self):
+        with self.assertRaises(CommandError):
+            self.api("place", project="phone-battery")
+
+        def broken():
+            raise SessionsUnknown("no list")
+
+        self.cfg.agents_runner = broken
+        with self.assertRaises(CommandError):
+            self.api("place", project="sample")
 
 
 class EffortTest(TempCase):

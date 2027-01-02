@@ -89,3 +89,39 @@ test('all recommendations go only after the list is confirmed', async () => {
     [['#4', 'Yes'], ['#5', 'Seal at unlock']]
   )
 })
+
+const sentItem = sample.items.filter((row) => row.state === 'answered')
+
+async function openSent(live: string[]) {
+  const launched: string[] = []
+  const host = mockHost({
+    requests: {
+      'board.get': () => ({ items: sentItem, waiting: 0 }),
+      'project.place': () => ({ workspaceId: 'w1', live }),
+      'project.start': ({ project, workspaceId }) => {
+        launched.push(`${project}@${workspaceId}`)
+        return { started: true as const }
+      }
+    }
+  })
+  view = await mount(panel, { host })
+  await view.select({ label: 'Items' }, 'sent')
+  return { view, launched }
+}
+
+test('work starts on the press of a button, never by itself', async () => {
+  const { view, launched } = await openSent([])
+  assert.equal(launched.length, 0)
+  await view.press({ text: 'Start Claude on this' })
+  assert.deepEqual(launched, ['notes_app@w1'])
+  assert.ok(view.find({ text: 'Claude started on notes_app.' }))
+})
+
+test('a project with an open session needs a second press', async () => {
+  const { view, launched } = await openSent(['Widget fixes (idle)'])
+  await view.press({ text: 'Start Claude on this' })
+  assert.equal(launched.length, 0)
+  assert.ok(view.find({ text: 'Widget fixes (idle)' }))
+  await view.press({ text: 'Start anyway' })
+  assert.deepEqual(launched, ['notes_app@w1'])
+})

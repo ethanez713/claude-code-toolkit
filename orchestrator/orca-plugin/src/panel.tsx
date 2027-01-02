@@ -62,11 +62,13 @@ const pending = atom<Record<string, boolean>>('pending', {})
 const problems = atom<Record<string, string>>('problems', {})
 /** Items answered since the last reload stay in place, so the list never jumps and Undo is at hand. */
 const settled = atom<Record<string, Settled>>('settled', {})
+type Start = { step: 'looking' | 'launching' | 'started' } | { step: 'occupied'; workspaceId: string; live: string[] } | { step: 'failed'; reason: string }
+const starts = atom<Record<string, Start>>('starts', {})
 const confirmingAll = atom('confirmingAll', false)
 
 const visibleItems = derived(() => (read(board)?.items ?? []).filter((item) => matches(item, read(query))))
 
-function put<T>(map: typeof drafts | typeof expanded | typeof problems | typeof settled | typeof folded | typeof pending, key: string, value: T | undefined): void {
+function put<T>(map: typeof drafts | typeof expanded | typeof problems | typeof settled | typeof folded | typeof pending | typeof starts, key: string, value: T | undefined): void {
   update(map as ReturnType<typeof atom<Record<string, T>>>, (previous) => {
     const next = { ...previous }
     if (value === undefined) delete next[key]
@@ -81,6 +83,7 @@ async function reload(): Promise<void> {
     const fresh = await plugin.request('board.get', undefined, { timeoutMs: 60_000 })
     set(board, fresh)
     set(settled, {})
+    set(starts, {})
     set(loadError, null)
   } catch (error) {
     set(loadError, (error as Error).message)
@@ -136,6 +139,28 @@ async function takeRecommendations(items: Item[]): Promise<void> {
   for (const item of items) await act({ op: 'answer', ref: item.ref, text: item.recommend as string })
 }
 
+async function launch(project: string, workspaceId: string): Promise<void> {
+  put(starts, project, { step: 'launching' })
+  try {
+    await plugin.request('project.start', { project, workspaceId }, { timeoutMs: 60_000 })
+    put(starts, project, { step: 'started' })
+  } catch (error) {
+    put(starts, project, { step: 'failed', reason: (error as Error).message })
+  }
+}
+
+/** Two sessions in one folder overwrite each other's edits, so an open one needs a second press. */
+async function start(project: string): Promise<void> {
+  put(starts, project, { step: 'looking' })
+  try {
+    const { workspaceId, live } = await plugin.request('project.place', { project }, { timeoutMs: 60_000 })
+    if (live.length > 0) put(starts, project, { step: 'occupied', workspaceId, live })
+    else await launch(project, workspaceId)
+  } catch (error) {
+    put(starts, project, { step: 'failed', reason: (error as Error).message })
+  }
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('board.changed', (fresh) => set(board, fresh)))
   void reload()
@@ -158,7 +183,7 @@ function Facts({ item }: { item: Item }) {
       <Text size="xs" muted>
         {item.age}d
       </Text>
-      {item.unblocks ? <Badge tone="accent">unblocks {item.unblocks}</Badge> : null}
+      {item.unblocks ? <Text size="xs" muted>{`unblocks ${item.unblocks}`}</Text> : null}
       {item.snoozedUntil && item.state === 'snoozed' ? <Badge>until {item.snoozedUntil}</Badge> : null}
     </Row>
   )
@@ -172,7 +197,9 @@ function Words({ item }: { item: Item }) {
       <Text weight="medium">{title}</Text>
       {open && rest ? <Markdown content={asMarkdown(rest)} /> : null}
       {rest ? (
-        <Link onPress={() => put(expanded, item.ref, !open)}>{open ? 'Less' : 'More'}</Link>
+        <Row>
+          <Link onPress={() => put(expanded, item.ref, !open)}>{open ? 'Less' : 'More'}</Link>
+        </Row>
       ) : null}
       {item.thread.map((entry, index) => (
         <Text key={`${item.ref}-said-${index}`} size="sm" muted={entry.by === 'user'}>
@@ -309,7 +336,54 @@ function ItemCard({ item }: { item: Item }) {
   )
 }
 
-function SectionView({ section }: { section: Section }) {
+function StartWork({ project, count }: { project: string; count: number }) {
+  const state = read(starts)[project]
+  if (state?.step === 'started') return <Text size="sm">{`Claude started on ${project}.`}</Text>
+  if (state?.step === 'occupied') {
+    return (
+      <Callout tone="warning" title="A session is already open there">
+        <Stack gap="xs">
+          <Text size="sm">{state.live.join(', ')}</Text>
+          <Text size="sm">
+            A second one could overwrite its edits. You can tell the open one: run orch project {project}
+          </Text>
+          <Row gap="xs">
+            <Button size="xs" variant="outline" onPress={() => void launch(project, state.workspaceId)}>
+              Start anyway
+            </Button>
+            <Button size="xs" variant="ghost" onPress={() => put(starts, project, undefined)}>
+              Cancel
+            </Button>
+          </Row>
+        </Stack>
+      </Callout>
+    )
+  }
+  const busy = state?.step === 'looking' || state?.step === 'launching'
+  return (
+    <Stack gap="xs">
+      <Row>
+        <Button
+          size="sm"
+          variant="solid"
+          icon="play"
+          tooltip="Opens Claude in this project, adding the project to Orca if it is missing"
+          disabled={busy}
+          onPress={() => void start(project)}
+        >
+          {busy ? 'Starting…' : `Start Claude on ${count === 1 ? 'this' : `these ${count}`}`}
+        </Button>
+      </Row>
+      {state?.step === 'failed' ? (
+        <Text size="xs" tone="danger">
+          {state.reason}
+        </Text>
+      ) : null}
+    </Stack>
+  )
+}
+
+function SectionView({ section, startable }: { section: Section; startable?: boolean }) {
   const minutes = minutesOf(section.items)
   return (
     <Collapsible
@@ -320,6 +394,7 @@ function SectionView({ section }: { section: Section }) {
       onChange={(open) => put(folded, section.key, open)}
     >
       <Stack gap="sm">
+        {startable ? <StartWork project={section.title} count={section.items.length} /> : null}
         {section.items.map((item) => (
           <ItemCard key={item.ref} item={item} />
         ))}
@@ -361,12 +436,12 @@ function Recommendations({ items }: { items: Item[] }) {
   )
 }
 
-function Sections({ sections, empty }: { sections: Section[]; empty: string }) {
+function Sections({ sections, empty, startable }: { sections: Section[]; empty: string; startable?: boolean }) {
   if (sections.length === 0) return <EmptyState title={empty} icon="check" />
   return (
     <Stack gap="sm">
       {sections.map((section) => (
-        <SectionView key={section.key} section={section} />
+        <SectionView key={section.key} section={section} startable={startable} />
       ))}
     </Stack>
   )
@@ -431,6 +506,7 @@ export default function Panel() {
             <Tab value="sent" label={`Sent (${sent.length})`}>
               <Sections
                 sections={byProject(sent)}
+                startable
                 empty={noMatch ?? 'No answers waiting for an agent'}
               />
             </Tab>

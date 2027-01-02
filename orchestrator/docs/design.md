@@ -158,9 +158,13 @@ worker runs on the Orca host, which is Windows here, and makes one `orch api` ca
 - **An answered item stays where it was, with Undo,** until the board reloads, so a run of answers never
   scrolls out from under the user.
 - **Asking back is an answer too.** It goes to the project's next session, which replies with `orch note`.
+- **Work starts only on a press of Start Claude,** in the Sent tab, per project. It adds the project to Orca if it
+  is missing. When a session is already open there it names it and wants a second press, because two sessions in
+  one folder overwrite each other's edits.
 - **The background refresh never starts WSL.** Only opening the panel or pressing a button may.
 
-Test with `orca plugin test` and `orca plugin check` in that folder. Orca keeps its own copy of an installed
+Test with `orca plugin test` and `orca plugin check` in that folder. To call the worker in the real app, `dev load` a copy
+on a Windows drive: a worker cannot load from a WSL path. Orca keeps its own copy of an installed
 plugin, so a change reaches the app only by installing the folder again, which asks for approval.
 
 ## Configuration

@@ -9,6 +9,8 @@ from orchestrator import store
 from orchestrator.board import answerable, clean_text, parse_day, parse_until, scan
 from orchestrator.config import Config
 from orchestrator.effort import effort_of
+from orchestrator.projects import discover_projects, match_project, project_named
+from orchestrator.sessions import SessionsUnknown, live_sessions
 from orchestrator.store import BoardError, Item
 
 
@@ -57,10 +59,32 @@ def _snooze(config: Config, ref: str, when: str | None) -> Item:
     return store.snooze_until(config, answerable(config, ref), until)
 
 
+def _place(config: Config, name: str) -> dict:
+    """Where a project lives and which Claude sessions are open in it, for starting one there."""
+    projects = discover_projects(config)
+    project = project_named(projects, name)
+    if project is None:
+        raise BoardError(f"{name} has no folder on this computer, so there is nowhere to start")
+    try:
+        sessions = live_sessions(config)
+    except SessionsUnknown as exc:
+        raise BoardError(f"cannot tell whether a session is already open in {name}: {exc}") from exc
+    return {
+        "path": str(project.path),
+        "git": (project.path / ".git").exists(),
+        "live": [
+            f"{session.name or 'unnamed'} ({session.status or 'unknown'})" for session in sessions
+            if session.cwd and match_project(session.cwd, projects) == project
+        ],
+    }
+
+
 def handle(config: Config, request: dict) -> dict:
     op, ref, text = request.get("op"), str(request.get("ref") or ""), str(request.get("text") or "")
     if op == "board":
         return {"ok": True, **board(config)}
+    if op == "place":
+        return {"ok": True, **_place(config, str(request.get("project") or ""))}
     if op in ("answer", "ask"):
         item = store.say(config, answerable(config, ref), clean_text(text), ask=op == "ask")
     elif op == "retract":

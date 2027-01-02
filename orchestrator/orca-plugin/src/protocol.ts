@@ -42,10 +42,15 @@ export type Action = {
   until?: string
 }
 
+/** Where Claude would start for a project, and the sessions already open in it. */
+export type Place = { workspaceId: string; live: string[] }
+
 declare module 'orca' {
   interface PluginRequests {
     'board.get': { output: Board }
     'item.act': { input: Action; output: Item }
+    'project.place': { input: { project: string }; output: Place }
+    'project.start': { input: { project: string; workspaceId: string }; output: { started: true } }
   }
   interface PluginPanelEvents {
     'board.changed': Board
