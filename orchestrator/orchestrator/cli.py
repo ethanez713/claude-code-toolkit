@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 
+from orchestrator.api import handle
 from orchestrator.board import (
     CommandError,
     acknowledge,
@@ -28,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("scan")
     sub.add_parser("count")
+    sub.add_parser("api", help="one JSON request on stdin, one JSON reply on stdout")
     add_cmd = sub.add_parser("add")
     add_cmd.add_argument("project")
     add_cmd.add_argument("kind")
@@ -35,6 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_cmd.add_argument("text")
     add_cmd.add_argument("--unblocks")
     add_cmd.add_argument("--gate")
+    add_cmd.add_argument("--recommend", help="the answer one press should give")
+    add_cmd.add_argument("--option", action="append", dest="options", help="one choice; repeat per choice")
     answer_cmd = sub.add_parser("answer")
     answer_cmd.add_argument("ref")
     answer_cmd.add_argument("text")
@@ -100,6 +104,15 @@ def _sweep(config: Config, as_json: bool, ack: str | None) -> int:
     return 0
 
 
+def _api(config: Config | None) -> int:
+    try:
+        reply = handle(config or load_config(), json.load(sys.stdin))
+    except (CommandError, ValueError) as exc:
+        reply = {"ok": False, "error": str(exc)}
+    json.dump(reply, sys.stdout)
+    return 0
+
+
 def main(argv: list[str] | None = None, config: Config | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "count":
@@ -112,6 +125,8 @@ def main(argv: list[str] | None = None, config: Config | None = None) -> int:
             return 0
         except Exception:
             return 0
+    if args.cmd == "api":
+        return _api(config)
     try:
         if config is None:
             config = load_config()
@@ -121,6 +136,7 @@ def main(argv: list[str] | None = None, config: Config | None = None) -> int:
             sys.stdout.write(add(
                 config, args.project, args.kind, args.where, args.text,
                 unblocks=args.unblocks, gate=args.gate,
+                recommend=args.recommend, options=args.options,
             ).text)
             return 0
         if args.cmd == "answer":

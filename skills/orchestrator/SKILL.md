@@ -5,8 +5,8 @@ description: Show what is waiting on the user across every project and session, 
 
 # Orchestrator
 
-`orch` (`~/claude-code-toolkit/orchestrator`) shows one board: items are issues in a private GitHub
-repo, and git state, plan gates, runnable work and live sessions are computed from the projects. Change it
+`orch` (`~/claude-code-toolkit/orchestrator`) shows one board: items live in a private local
+file, and git state, plan gates, runnable work and live sessions are computed from the projects. Change it
 through its commands. Contract: `docs/design.md` there. The user is often on their phone: one screen, no preamble.
 
 ## Show
@@ -20,13 +20,13 @@ through its commands. Contract: `docs/design.md` there. The user is often on the
 
 ## Log answers
 
-The user may already have answered by commenting on the issue; those show under Answered. In chat, answers
+The user may already have answered in the Orca panel; those show under Answered, and one marked as a
+question wants an `orch note` reply from whoever knows the project. In chat, answers
 arrive freeform and numbered, often several at once ("12 drop it, 31 passed"). For each:
 
 - `orch answer <number> "<the user's words>"`.
 - "Later" or a date: `orch snooze`. "No longer applies": `orch done`.
 - Anything you write on an item yourself is `orch note`, which also puts an answered item back to waiting.
-  A plain comment counts as the user's answer.
 - Record a gate as passed only if the user said so.
 
 Logging never starts anything.
@@ -46,8 +46,7 @@ use `t3_thread_send`, or `t3_thread_launch` in that project, with this text unle
 
 > Run `orch project <name>`. Apply each answer, close it with `orch done`, then proceed with the plan.
 
-Link the item to the thread that takes it with `link_issue` and the issue's URL. Without T3 tools, tell the user
-which project to open instead. Report what was sent where. The work happens in the project's session, not here.
+Without T3 tools, tell the user which project to open instead. Report what was sent where. The work happens in the project's session, not here.
 
 ## Drive an item yourself
 

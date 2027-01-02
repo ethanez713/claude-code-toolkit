@@ -38,6 +38,7 @@ class TempCase(unittest.TestCase):
             panes_dir=self.tmp / "panes",
             state_dir=self.tmp / "state",
             status_path=self.tmp / "STATUS.md",
+            store_path=self.tmp / "store" / "items.json",
             repo_dir=self.tmp / "repo",
             agents_runner=lambda: [],
             today=lambda: self.clock["now"].date(),

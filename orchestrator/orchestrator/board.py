@@ -5,29 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from orchestrator import store
 from orchestrator.config import Config
-from orchestrator.issues import (
-    BACKLOG,
-    KIND_COLUMN,
-    KINDS,
-    BoardError,
-    Issue,
-    close,
-    comment,
-    create,
-    fetch,
-    from_records,
-    private_reason,
-    set_snooze,
-    sync_columns,
-    to_records,
-    updated_at,
-)
 from orchestrator.markers import (
     Marker,
     atomic_write,
@@ -46,6 +29,7 @@ from orchestrator.projects import (
     read_worklog_files,
 )
 from orchestrator.sessions import SessionsUnknown, live_sessions
+from orchestrator.store import AGENT, BACKLOG, KIND_COLUMN, KINDS, BoardError, Item
 from orchestrator.sweep import candidates_for
 
 
@@ -62,8 +46,6 @@ SECTIONS = (
     "Session endings to review",
 )
 WAITING = set(SECTIONS[:6])
-# GitHub limits how fast one account may create content.
-IMPORT_PAUSE = 1.0
 WHEN_RE = re.compile(r"^(\d+)d$")
 
 
@@ -86,7 +68,6 @@ class Footer:
     orphans: list[str]
     sessions_known: bool
     parked: tuple[str, ...] = ()
-    github: str | None = None
 
 
 def _empty_state() -> dict:
@@ -97,7 +78,6 @@ def _empty_state() -> dict:
         "acked": [],
         "items": [],
         "waiting": 0,
-        "issues": [],
     }
 
 
@@ -122,8 +102,6 @@ def load_state(config: Config) -> dict:
         state["acked"] = [str(item) for item in data["acked"] if isinstance(item, str) and item]
     if isinstance(data.get("items"), list):
         state["items"] = [item for item in data["items"] if isinstance(item, dict)]
-    if isinstance(data.get("issues"), list):
-        state["issues"] = [item for item in data["issues"] if isinstance(item, dict)]
     if isinstance(data.get("counted_at"), str):
         state["counted_at"] = data["counted_at"]
     if isinstance(data.get("waiting"), int):
@@ -202,30 +180,15 @@ def _stamp(item: dict, explicit: str | None, state: dict, today: date) -> None:
     item["age"] = max(0, (today - parsed).days)
 
 
-def _issue_item(issue: Issue, today: date) -> dict:
-    section = "Answered, awaiting pick-up" if issue.answer else KIND_COLUMN.get(issue.kind, "Decide")
-    text = f"{issue.text} → {issue.answer}" if issue.answer else issue.text
-    item = _base_item(f"#{issue.number}", section, issue.project, issue.kind, issue.where, text, "issue")
-    item["number"] = issue.number
-    item["gate"] = issue.gate
-    item["since"] = issue.since
-    item["age"] = max(0, (today - (parse_day(issue.since) or today)).days)
+def _stored_item(stored: Item, today: date) -> dict:
+    section = "Answered, awaiting pick-up" if stored.answer else KIND_COLUMN.get(stored.kind, "Decide")
+    text = f"{stored.text} → {stored.answer}" if stored.answer else stored.text
+    item = _base_item(f"#{stored.number}", section, stored.project, stored.kind, stored.where, text, "item")
+    item["number"] = stored.number
+    item["gate"] = stored.gate
+    item["since"] = stored.since
+    item["age"] = max(0, (today - (parse_day(stored.since) or today)).days)
     return item
-
-
-def _load_issues(config: Config, state: dict) -> tuple[list[Issue], str | None]:
-    """The open issues, or the last ones seen and why they are not fresh."""
-    try:
-        snapshot = fetch(config)
-    except BoardError as exc:
-        return from_records(state["issues"]), f"GitHub: {exc}; showing the last copy"
-    trouble = None
-    try:
-        sync_columns(config, snapshot, config.today())
-    except BoardError as exc:
-        trouble = f"GitHub columns not updated: {exc}"
-    state["issues"] = to_records(snapshot.issues)
-    return snapshot.issues, trouble
 
 
 def _collect(config: Config, state: dict) -> tuple[list[dict], int, Footer]:
@@ -246,17 +209,17 @@ def _collect(config: Config, state: dict) -> tuple[list[dict], int, Footer]:
         if project is not None:
             busy_paths.add(project.path)
 
-    issues, github = _load_issues(config, state)
+    stored = store.open_items(config)
     items = [
-        _issue_item(issue, today) for issue in issues
-        if issue.kind != BACKLOG and (issue.answer or not issue.snoozed(today))
+        _stored_item(row, today) for row in stored
+        if row.kind != BACKLOG and (row.answer or not row.snoozed(today))
     ]
-    snoozed = sum(1 for issue in issues if issue.wanted_column(today) == "Snoozed")
-    backlog = sum(1 for issue in issues if issue.kind == BACKLOG)
-    asked_gates = {(issue.project, issue.gate) for issue in issues if issue.gate}
+    snoozed = sum(1 for row in stored if row.column(today) == "Snoozed")
+    backlog = sum(1 for row in stored if row.kind == BACKLOG)
+    asked_gates = {(row.project, row.gate) for row in stored if row.gate}
     last_ask: dict[str, datetime] = {}
-    for issue in issues:
-        last_ask[issue.project] = max(updated_at(issue), last_ask.get(issue.project, updated_at(issue)))
+    for row in stored:
+        last_ask[row.project] = max(row.updated_at(), last_ask.get(row.project, row.updated_at()))
 
     for worklog in files:
         text = read_text(worklog.path)
@@ -401,7 +364,7 @@ def _collect(config: Config, state: dict) -> tuple[list[dict], int, Footer]:
         _stamp(item, ending.ended.date().isoformat(), state, today)
         items.append(item)
     items = [item for item in items if item["project"] not in config.parked]
-    return items, snoozed, Footer(backlog, sorted(orphans), sessions_known, config.parked, github)
+    return items, snoozed, Footer(backlog, sorted(orphans), sessions_known, config.parked)
 
 
 def _apply_snooze(items: list[dict], state: dict, today: date) -> tuple[list[dict], int]:
@@ -449,8 +412,6 @@ def render(items: list[dict], snoozed: int, footer: Footer) -> str:
         last += f" · parked: {', '.join(footer.parked)}"
     if not footer.sessions_known:
         last += " · live sessions: unknown"
-    if footer.github:
-        last += f" · {footer.github}"
     lines.append(last)
     return "\n".join(lines).rstrip() + "\n"
 
@@ -458,7 +419,7 @@ def render(items: list[dict], snoozed: int, footer: Footer) -> str:
 def _survey(config: Config) -> tuple[dict, list[dict], int, Footer]:
     """Collect the visible items and update the count, leaving the numbered board alone."""
     state = load_state(config)
-    items, snoozed_issues, footer = _collect(config, state)
+    items, snoozed_stored, footer = _collect(config, state)
     # Collecting takes seconds, so another command can have snoozed or acknowledged meanwhile.
     latest = load_state(config)
     for key in ("snooze", "acked", "items"):
@@ -466,7 +427,7 @@ def _survey(config: Config) -> tuple[dict, list[dict], int, Footer]:
     visible, hidden = _apply_snooze(items, state, config.today())
     state["waiting"] = sum(1 for item in visible if item["section"] in WAITING)
     state["counted_at"] = config.now().astimezone().isoformat(timespec="seconds")
-    return state, visible, hidden + snoozed_issues, footer
+    return state, visible, hidden + snoozed_stored, footer
 
 
 def scan(config: Config) -> ScanResult:
@@ -521,49 +482,47 @@ def resolve_ref(config: Config, ref: str) -> dict:
     raise CommandError(f"no item {ref}")
 
 
-def _clean_text(text: str, name: str = "text") -> str:
+def clean_text(text: str, name: str = "text") -> str:
     cleaned = " ".join(text.split())
     if not cleaned:
         raise CommandError(f"empty {name}")
     return cleaned
 
 
-def open_issue(config: Config, ref: str) -> Issue:
-    """The issue behind a ref, read from GitHub so a write never acts on a stale or public board."""
-    item = resolve_ref(config, ref) if not ref.strip().lstrip("#").isdigit() else None
-    if item is not None:
-        if item["source"] == "worklog":
-            raise CommandError("still a worklog line; run `orch import` first")
+def answerable(config: Config, ref: str) -> int:
+    """The stored item behind a ref. A plan gate is filed as an item the first time it is answered."""
+    token = ref.strip().lstrip("#")
+    if token.isdigit():
+        return store.find(config, int(token)).number
+    row = resolve_ref(config, ref)
+    if row["source"] == "worklog":
+        raise CommandError("still a worklog line; run `orch import` first")
+    if row["source"] != "gate":
         raise CommandError("computed from the project; change the project instead")
-    number = int(ref.strip().lstrip("#"))
-    for issue in fetch(config).issues:
-        if issue.number == number:
-            return issue
-    raise CommandError(f"no open item #{number}")
+    for item in store.open_items(config):
+        if (item.project, item.gate) == (row["project"], row["gate"]):
+            return item.number
+    return store.create(
+        config, row["project"], "check", row["text"], where=row["where"], gate=row["gate"], since=row["since"],
+    ).number
 
 
 def answer(config: Config, ref: str, text: str) -> ScanResult:
-    cleaned = _clean_text(text)
-    if not ref.strip().lstrip("#").isdigit():
-        item = resolve_ref(config, ref)
-        if item["source"] == "gate":
-            fetch(config)
-            number = create(config, item["project"], "check", item["text"], {
-                "where": item["where"], "gate": item["gate"], "since": item["since"],
-            })
-            comment(config, number, cleaned)
-            return scan(config)
-    comment(config, open_issue(config, ref).number, cleaned)
+    cleaned = clean_text(text)
+    store.say(config, answerable(config, ref), cleaned)
     return scan(config)
 
 
 def note(config: Config, ref: str, text: str) -> ScanResult:
-    comment(config, open_issue(config, ref).number, _clean_text(text), note=True)
+    cleaned = clean_text(text)
+    store.say(config, answerable(config, ref), cleaned, by=AGENT)
     return scan(config)
 
 
 def done(config: Config, ref: str) -> ScanResult:
-    close(config, open_issue(config, ref).number)
+    if not ref.strip().lstrip("#").isdigit() and resolve_ref(config, ref)["source"] == "gate":
+        raise CommandError("a plan gate; mark it passed in the plan instead")
+    store.close(config, answerable(config, ref))
     return scan(config)
 
 
@@ -572,7 +531,7 @@ def snooze(config: Config, ref: str, when: str) -> ScanResult:
     if until is None:
         raise CommandError(f"bad date {when}")
     if ref.strip().lstrip("#").isdigit():
-        set_snooze(config, open_issue(config, ref), until)
+        store.snooze_until(config, answerable(config, ref), until)
         return scan(config)
     item = resolve_ref(config, ref)
     state = load_state(config)
@@ -581,32 +540,35 @@ def snooze(config: Config, ref: str, when: str) -> ScanResult:
     return scan(config)
 
 
-def add(config: Config, project_name: str, kind: str, where: str, text: str, unblocks: str | None = None, gate: str | None = None) -> ScanResult:
+def add(
+    config: Config, project_name: str, kind: str, where: str, text: str, unblocks: str | None = None,
+    gate: str | None = None, recommend: str | None = None, options: list[str] | None = None,
+) -> ScanResult:
     if kind not in KINDS:
         raise CommandError(f"bad kind {kind}: use one of {', '.join(KINDS)}")
     project = project_named(discover_projects(config), project_name)
-    meta = {
-        "where": _clean_text(where, "where"),
-        "unblocks": _clean_text(unblocks, "unblocks") if unblocks else None,
-        "gate": _clean_text(gate, "gate") if gate else None,
-        "since": config.today().isoformat(),
-    }
-    cleaned = _clean_text(text)
-    fetch(config)
-    create(config, project.name if project else project_name, kind, cleaned, meta)
+    store.create(
+        config, project.name if project else project_name, kind, clean_text(text),
+        where=clean_text(where, "where"),
+        unblocks=clean_text(unblocks, "unblocks") if unblocks else None,
+        gate=clean_text(gate, "gate") if gate else None,
+        recommend=clean_text(recommend, "recommend") if recommend else None,
+        options=[clean_text(option, "option") for option in options or []],
+    )
     return scan(config)
 
 
 def project_view(config: Config, name: str) -> str:
-    """Every open issue of one project, with the answers waiting for an agent to apply."""
+    """Every open item of one project, with the answers waiting for an agent to apply."""
     project = project_named(discover_projects(config), name)
     wanted = project.name if project else name
     today = config.today()
-    issues = [issue for issue in fetch(config).issues if issue.project == wanted]
+    items = [item for item in store.open_items(config) if item.project == wanted]
     lines = []
-    for issue in sorted(issues, key=lambda row: (not row.answer, row.number)):
-        lines.append(f"#{issue.number}  {issue.wanted_column(today)}  {issue.where}  {issue.text}")
-        for label, value in (("gate", issue.gate), ("unblocks", issue.unblocks), ("answer", issue.answer)):
+    for item in sorted(items, key=lambda row: (not row.answer, row.number)):
+        lines.append(f"#{item.number}  {item.column(today)}  {item.where}  {item.text}")
+        said = "question" if item.asks else "answer"
+        for label, value in (("gate", item.gate), ("unblocks", item.unblocks), (said, item.answer)):
             if value:
                 lines.append(f"    {label}: {value}")
     return "\n".join(lines or [f"nothing open for {wanted}"]) + "\n"
@@ -625,7 +587,7 @@ class Leftover:
 
 
 def _leftovers(config: Config) -> list[Leftover]:
-    """Worklog lines that belong on GitHub: markers, and open steps under a findings heading."""
+    """Worklog lines that belong in the store: markers, and open steps under a findings heading."""
     state = load_state(config)
     files, _orphans = read_worklog_files(config, discover_projects(config))
     found = []
@@ -652,21 +614,14 @@ def _leftovers(config: Config) -> list[Leftover]:
                 found.append(Leftover(worklog.path, step.line, name, BACKLOG, step.body, {
                     "where": "anywhere", "since": config.today().isoformat(),
                 }))
-    for leftover in found:
-        reason = private_reason(f"{leftover.text} {leftover.meta} {leftover.answer}")
-        if reason and leftover.problem is None:
-            leftover.problem = f"contains {reason}"
     return found
 
 
 def import_worklogs(config: Config, dry_run: bool = False) -> str:
-    """Move leftover lines to GitHub, deleting each only once its issue exists."""
-    leftovers = _leftovers(config)
-    existing = {
-        (issue.project, issue.text): (issue.number, bool(issue.answer)) for issue in fetch(config).issues
-    }
+    """Move leftover lines to the store, deleting each only once its item exists."""
+    existing = {(item.project, item.text): item for item in store.open_items(config)}
     lines = []
-    for leftover in leftovers:
+    for leftover in _leftovers(config):
         label = f"{leftover.project}  {leftover.kind}  {leftover.text[:90]}"
         if leftover.problem:
             lines.append(f"left in {leftover.path.name} ({leftover.problem}): {label}")
@@ -675,17 +630,18 @@ def import_worklogs(config: Config, dry_run: bool = False) -> str:
             lines.append(f"would move: {label}")
             continue
         key = (leftover.project, " ".join(leftover.text.split()))
-        number, answered = existing.get(key, (None, False))
-        if number is None:
-            number = create(config, leftover.project, leftover.kind, leftover.text, leftover.meta)
-        if leftover.answer and not answered:
-            comment(config, number, leftover.answer)
-        existing[key] = (number, bool(leftover.answer) or answered)
-        (config.sleeper or time.sleep)(IMPORT_PAUSE)
-        if not delete_line(leftover.path, leftover.line):
-            lines.append(f"#{number} created, but its line is gone from {leftover.path.name}: {label}")
+        try:
+            item = existing.get(key) or store.create(config, leftover.project, leftover.kind, key[1], **leftover.meta)
+            if leftover.answer and not item.answer:
+                item = store.say(config, item.number, leftover.answer)
+        except BoardError as exc:
+            lines.append(f"left in {leftover.path.name} ({exc}): {label}")
             continue
-        lines.append(f"#{number}  {label}")
+        existing[key] = item
+        if not delete_line(leftover.path, leftover.line):
+            lines.append(f"#{item.number} created, but its line is gone from {leftover.path.name}: {label}")
+            continue
+        lines.append(f"#{item.number}  {label}")
     return "\n".join(lines or ["nothing to move"]) + "\n"
 
 

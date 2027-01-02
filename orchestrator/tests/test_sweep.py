@@ -2,10 +2,10 @@ import json
 import os
 from datetime import date, timedelta, timezone
 
+from orchestrator import store
 from orchestrator.board import acknowledge, scan
 from orchestrator.sweep import candidates_for
 from orchestrator.projects import discover_projects
-from fake_github import FakeGitHub
 from support import TempCase, local_noon
 
 
@@ -162,18 +162,26 @@ class SweepTest(TempCase):
         result = scan(self.config())
         return [item["session"] for item in result.items if item["source"] == "sweep"]
 
-    def _sweep_with_issue_at(self, when):
+    def _sweep_with_item_at(self, when):
         ended = local_noon(date(2026, 11, 1))
         self.write_jsonl("sess", [self.assistant("Are you ready?", timestamp=ended.isoformat())])
-        github = FakeGitHub()
-        github.issue("sample", "decide", "Noted", updated=(ended + when).astimezone(timezone.utc).isoformat())
-        return [item["session"] for item in scan(github.configure(self.config())).items if item["source"] == "sweep"]
+        cfg = self.config()
+        now, self.clock["now"] = self.clock["now"], ended + when
+        store.create(cfg, "sample", "decide", "Noted")
+        self.clock["now"] = now
+        return [item["session"] for item in scan(cfg).items if item["source"] == "sweep"]
 
-    def test_given_an_issue_touched_after_the_ending_when_swept_then_it_is_dropped(self):
-        self.assertEqual(self._sweep_with_issue_at(timedelta(hours=2)), [])
+    def test_given_an_ask_far_from_the_end_when_swept_then_it_is_still_found(self):
+        noise = {"type": "system", "timestamp": "2026-11-01T10:00:00Z", "content": "x" * 1000}
+        self.write_jsonl("sess", [self.assistant("Want me to?"), *[noise] * 400])
+        endings = [item for item in scan(self.config()).items if item["source"] == "sweep"]
+        self.assertEqual([item["session"] for item in endings], ["sess"])
 
-    def test_given_an_issue_older_than_the_ending_when_swept_then_it_is_kept(self):
-        self.assertEqual(self._sweep_with_issue_at(timedelta(days=-2)), ["sess"])
+    def test_given_an_item_touched_after_the_ending_when_swept_then_it_is_dropped(self):
+        self.assertEqual(self._sweep_with_item_at(timedelta(hours=2)), [])
+
+    def test_given_an_item_older_than_the_ending_when_swept_then_it_is_kept(self):
+        self.assertEqual(self._sweep_with_item_at(timedelta(days=-2)), ["sess"])
 
     def test_given_full_ack_when_another_session_shares_a_prefix_then_only_the_match_drops(self):
         self.write_jsonl("abcdef12", [self.assistant("Are you ready?")])
